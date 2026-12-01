@@ -1,0 +1,37 @@
+name: Mise à jour en direct
+
+# À chaque modification du code (push), publie les nouveaux fichiers web dans la release "live".
+# Les applis installées les téléchargent seules : AUCUN nouvel installeur ni APK à refaire.
+# Par défaut la release est publiée dans ce dépôt. Pour garder le code privé, voir GUIDE-SECURITE.md
+# (variable RELEASES_REPO + secret RELEASES_TOKEN).
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: live-update
+
+env:
+  RELEASES_REPO: ${{ vars.RELEASES_REPO || github.repository }}
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: node scripts/prepare-ci.cjs
+      - run: npm install
+      - run: node scripts/make-bundle.cjs
+      - name: Publier la mise à jour
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete live --cleanup-tag --yes --repo "$RELEASES_REPO" || true
+          gh release create live bundle-out/* --prerelease --repo "$RELEASES_REPO" \
+            --title "Mises à jour automatiques" \
+            --notes "Fichiers lus par l'application pour se mettre à jour. Ne pas supprimer."

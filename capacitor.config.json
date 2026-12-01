@@ -1,0 +1,10 @@
+{
+  "appId": "com.bowling.analytics",
+  "appName": "Bowling Analytics",
+  "webDir": "dist",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

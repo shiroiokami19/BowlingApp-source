@@ -1,0 +1,53 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --slate-50: 248 250 252;
+  --slate-100: 241 245 249;
+  --slate-200: 226 232 240;
+  --slate-300: 203 213 225;
+  --slate-400: 148 163 184;
+  --slate-500: 100 116 139;
+  --slate-600: 71 85 105;
+  --slate-700: 51 65 85;
+  --slate-800: 30 41 59;
+  --slate-900: 15 23 42;
+  --slate-950: 2 6 23;
+  --accent-50: 254 247 235;
+  --accent-100: 253 239 216;
+  --accent-200: 252 224 177;
+  --accent-300: 250 207 133;
+  --accent-400: 248 182 72;
+  --accent-500: 245 158 11;
+  --accent-600: 216 139 10;
+  --accent-700: 176 114 8;
+  --accent-800: 142 92 6;
+  --accent-900: 108 70 5;
+  --on-accent: 2 6 23;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Texte sombre sur les boutons à fond clair ; adapté à l'accent choisi */
+html .text-slate-950 { color: rgb(2 6 23); }
+.text-slate-950[class*="bg-amber-500"] { color: rgb(var(--on-accent)); }
+
+/* Corrections du thème clair */
+[data-theme="light"] .text-white,
+[data-theme="light"] .hover\:text-white:hover { color: rgb(var(--slate-100)); }
+[data-theme="light"] .text-white[class*="bg-emerald"],
+[data-theme="light"] .text-white[class*="bg-rose"],
+[data-theme="light"] .text-white[class*="bg-purple"],
+[data-theme="light"] .text-white[class*="bg-orange"],
+[data-theme="light"] .text-white[class*="bg-sky"],
+[data-theme="light"] [class*="from-amber"] .text-white { color: #fff; }
+[data-theme="light"] .text-emerald-400 { color: #059669; }
+[data-theme="light"] .text-rose-400 { color: #e11d48; }
+[data-theme="light"] .text-rose-300,
+[data-theme="light"] .hover\:text-rose-300:hover { color: #be123c; }
+[data-theme="light"] .text-purple-400 { color: #7c3aed; }
+[data-theme="light"] .text-sky-400 { color: #0284c7; }
+[data-theme="light"] .bg-rose-950\/60 { background-color: rgb(255 228 230); }
+[data-theme="light"] .hover\:bg-rose-950:hover,
+[data-theme="light"] .hover\:bg-rose-900:hover { background-color: rgb(254 205 211); }
+[data-theme="light"] .border-rose-800\/60 { border-color: rgb(253 164 175); }
