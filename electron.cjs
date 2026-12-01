@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Notification, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -196,6 +196,59 @@ ipcMain.handle('boot:ok', () => {
     writeState(st);
     cleanup(st);
   }
+});
+
+// ---------- Sauvegardes : import direct depuis le PC ----------
+const BACKUP_NAME = /(bowling|sauvegarde|backup)/i;
+const SKIP_DIR = /^(node_modules|appdata|windows|program files|program files \(x86\)|system32|\.git)$/i;
+
+// Cherche les fichiers .json (téléchargements, sous-dossiers Quick Share...) sans jamais bloquer.
+function findJson(dir, depth = 0, out = []) {
+  if (depth > 5 || out.length >= 800) return out;
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of entries) {
+    if (e.name.startsWith('.')) continue;
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      if (SKIP_DIR.test(e.name)) continue;
+      findJson(p, depth + 1, out);
+    } else if (/\.json$/i.test(e.name)) {
+      try {
+        const st = fs.statSync(p);
+        if (st.size > 0 && st.size <= 100 * 1024 * 1024) out.push({ path: p, name: e.name, mtime: st.mtimeMs });
+      } catch { /* fichier illisible : ignoré */ }
+    }
+  }
+  return out;
+}
+
+function newestBackup(folder) {
+  const dir = folder && typeof folder === 'string' ? folder : app.getPath('downloads');
+  const all = findJson(dir);
+  // Priorité aux fichiers nommés comme une sauvegarde ; sinon le .json le plus récent.
+  const named = all.filter((f) => BACKUP_NAME.test(f.name));
+  const list = (named.length ? named : all).sort((a, b) => b.mtime - a.mtime);
+  return list[0] || null;
+}
+
+ipcMain.handle('backup:latest', (_e, folder) => {
+  const used = folder && typeof folder === 'string' ? folder : app.getPath('downloads');
+  const f = newestBackup(used);
+  if (!f) return { ok: false, reason: 'vide', folder: used };
+  try {
+    return { ok: true, name: f.name, path: f.path, mtime: f.mtime, text: fs.readFileSync(f.path, 'utf8') };
+  } catch (e) {
+    return { ok: false, reason: 'lecture', folder: used, message: String((e && e.message) || e) };
+  }
+});
+
+ipcMain.handle('backup:chooseFolder', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Choisir le dossier des sauvegardes',
+    properties: ['openDirectory'],
+  });
+  return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
 });
 
 // Une seule fenêtre à la fois : deux instances se disputeraient le même dossier de données

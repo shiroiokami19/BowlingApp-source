@@ -1,5 +1,5 @@
 import React from 'react';
-import { Palette, Type, RefreshCw, RotateCcw, Check, Download, Upload, Save, Trash2 } from 'lucide-react';
+import { Palette, Type, RefreshCw, RotateCcw, Check, Download, Upload, Save, Trash2, FolderOpen, FolderDown, Share2 } from 'lucide-react';
 import { THEMES, ACCENTS, FONT_SIZES, FONTS } from './settings.js';
 import { APP_VERSION, APP_BUILD, formatBuild, openExternal } from './updater.js';
 import { exportBackup, parseBackup, mergeBackup, lastBackup } from './backup.js';
@@ -50,27 +50,46 @@ function Choice({ active, onClick, children }) {
   );
 }
 
-function BackupSection({ data, onRestore }) {
+function BackupSection({ data, onRestore, platform }) {
   const [msg, setMsg] = React.useState('');
   const [last, setLast] = React.useState(lastBackup());
+  const [drag, setDrag] = React.useState(false);
+  const [folder, setFolder] = React.useState(() => {
+    try { return localStorage.getItem('bowling_backup_folder') || ''; } catch { return ''; }
+  });
+  const isDesktop = platform === 'desktop' && typeof window !== 'undefined' && !!window.desktop;
+  const isAndroid = platform === 'android';
+  // Ces actions demandent la nouvelle version du programme PC (1.2.2+)
+  const canImport = isDesktop && typeof window.desktop.latestBackup === 'function';
+
+  React.useEffect(() => {
+    const stop = (e) => e.preventDefault();
+    document.addEventListener('dragover', stop);
+    document.addEventListener('drop', stop);
+    return () => {
+      document.removeEventListener('dragover', stop);
+      document.removeEventListener('drop', stop);
+    };
+  }, []);
 
   const doExport = async () => {
     try {
       await exportBackup(data);
       setLast(lastBackup());
-      setMsg('Sauvegarde créée.');
+      setMsg(isAndroid ? 'Sauvegarde prête : choisissez le PC ou l’application de partage.' : 'Sauvegarde créée.');
     } catch (e) {
       if (!/cancel/i.test(String((e && e.message) || e))) setMsg(`Échec de la sauvegarde : ${(e && e.message) || e}`);
     }
   };
 
-  const onFile = async (e) => {
-    const f = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (!f) return;
+  const restoreText = (text, source) => {
     try {
-      const merged = mergeBackup(data, parseBackup(await f.text()));
-      if (!window.confirm(`Ajouter ${merged.addedGames} partie(s) et ${merged.addedPlayers} joueur(s) à vos données actuelles ?`)) return;
+      const merged = mergeBackup(data, parseBackup(text));
+      const label = source ? `« ${source} »` : 'Cette sauvegarde';
+      if (!window.confirm(`${label} : ajouter ${merged.addedGames} partie(s) et ${merged.addedPlayers} joueur(s) à vos données actuelles ?`)) {
+        setMsg('Import annulé.');
+        return;
+      }
       onRestore(merged);
       setMsg(`Sauvegarde restaurée : ${merged.addedGames} partie(s) et ${merged.addedPlayers} joueur(s) ajouté(s).`);
     } catch (err) {
@@ -78,26 +97,97 @@ function BackupSection({ data, onRestore }) {
     }
   };
 
+  const onFile = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    restoreText(await f.text(), f.name);
+  };
+
+  const onDrop = async (e) => {
+    e.preventDefault();
+    setDrag(false);
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!f) return;
+    if (!/\.json$/i.test(f.name) && f.type !== 'application/json') {
+      setMsg('Déposez un fichier de sauvegarde .json.');
+      return;
+    }
+    restoreText(await f.text(), f.name);
+  };
+
+  const importLatest = async (dir) => {
+    if (!isDesktop) return;
+    setMsg('Recherche de la dernière sauvegarde…');
+    const r = await window.desktop.latestBackup(dir || folder || '');
+    if (!r || !r.ok) {
+      setMsg(
+        r && r.reason === 'lecture'
+          ? `Fichier trouvé mais illisible : ${r.message}`
+          : `Aucune sauvegarde trouvée dans ${(r && r.folder) || 'Téléchargements'}. Utilisez « Dossier… » pour choisir l’emplacement du fichier.`
+      );
+      return;
+    }
+    const when = new Date(r.mtime).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+    restoreText(r.text, `${r.name} (${when})`);
+  };
+
+  const chooseFolder = async () => {
+    if (!isDesktop) return;
+    const dir = await window.desktop.chooseBackupFolder();
+    if (!dir) return;
+    setFolder(dir);
+    try { localStorage.setItem('bowling_backup_folder', dir); } catch { /* stockage indisponible */ }
+    importLatest(dir);
+  };
+
   return (
-    <Section icon={Save} title="Sauvegarde">
+    <Section icon={Save} title="Sauvegarde et transfert">
       <p className="text-sm text-slate-400">
-        Vos données restent sur cet appareil. Pour les copier sur un autre appareil, ou les mettre de côté : créez une sauvegarde,
-        envoyez le fichier (e-mail, messagerie, clé USB…), puis restaurez-le sur l'autre appareil. Rien n'est écrasé : les
-        parties et joueurs manquants sont simplement ajoutés. La partie en cours n'est pas transférée.
+        Vos données restent sur cet appareil. {isAndroid
+          ? 'Touchez « Envoyer vers le PC » : le téléphone propose Quick Share, l’e-mail, Drive… Choisissez votre PC, puis sur l’application PC utilisez « Importer la dernière sauvegarde » ou glissez le fichier.'
+          : 'Sur le téléphone, touchez « Envoyer vers le PC » puis choisissez ce PC (Quick Share, e-mail, Drive…). Ici, utilisez « Importer la dernière sauvegarde », « Dossier… » ou glissez le fichier .json ci-dessous.'}
+        {' '}Rien n’est écrasé : les parties et joueurs manquants sont simplement ajoutés. La partie en cours n’est pas transférée.
       </p>
       <div className="flex flex-wrap gap-3">
         <button onClick={doExport} className="flex items-center gap-2 bg-amber-500 hover:bg-amber-400 text-slate-950 px-4 py-2 rounded-xl text-sm font-bold transition">
-          <Download className="w-4 h-4" />
-          Sauvegarder mes données
+          {isAndroid ? <Share2 className="w-4 h-4" /> : <Download className="w-4 h-4" />}
+          {isAndroid ? 'Envoyer vers le PC' : 'Sauvegarder mes données'}
         </button>
         <label className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-xl text-sm font-medium transition cursor-pointer">
           <Upload className="w-4 h-4" />
           Restaurer un fichier
-          <input type="file" onChange={onFile} className="hidden" />
+          <input type="file" accept=".json,application/json" onChange={onFile} className="hidden" />
         </label>
+        {canImport && (
+          <>
+            <button onClick={() => importLatest('')} className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-xl text-sm font-medium transition">
+              <FolderOpen className="w-4 h-4" />
+              Importer la dernière sauvegarde
+            </button>
+            <button onClick={chooseFolder} className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-xl text-sm font-medium transition">
+              <FolderDown className="w-4 h-4" />
+              Dossier…
+            </button>
+          </>
+        )}
       </div>
+      {isDesktop && (
+        <div
+          onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+          onDragEnter={(e) => { e.preventDefault(); setDrag(true); }}
+          onDragLeave={() => setDrag(false)}
+          onDrop={onDrop}
+          className={`rounded-xl border-2 border-dashed px-4 py-5 text-center text-sm transition ${
+            drag ? 'border-amber-500 bg-amber-500/10 text-amber-200' : 'border-slate-700 text-slate-400'
+          }`}
+        >
+          Glissez ici le fichier de sauvegarde (.json) envoyé par le téléphone pour l’importer directement.
+        </div>
+      )}
       <p className="text-xs text-slate-500">
         {last ? `Dernière sauvegarde : ${formatBuild(last)}.` : "Aucune sauvegarde pour l'instant."}
+        {isDesktop && folder ? ` Dossier mémorisé : ${folder}.` : ''}
       </p>
       {msg && <p className="text-sm text-slate-300">{msg}</p>}
     </Section>
@@ -190,7 +280,7 @@ export default function SettingsPanel({ settings, update, reset, updater, data, 
         </button>
       </Section>
 
-      <BackupSection data={data} onRestore={onRestore} />
+      <BackupSection data={data} onRestore={onRestore} platform={platform} />
 
       {hasDemo && (
         <Section icon={Trash2} title="Données d'exemple">

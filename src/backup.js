@@ -13,7 +13,11 @@ export async function exportBackup({ players, history }) {
   if (Capacitor.isNativePlatform()) {
     await Filesystem.writeFile({ path: name, data: json, directory: Directory.Cache, encoding: Encoding.UTF8 });
     const { uri } = await Filesystem.getUri({ path: name, directory: Directory.Cache });
-    await Share.share({ title: 'Sauvegarde Bowling Analytics', files: [uri] });
+    await Share.share({
+      title: 'Sauvegarde Bowling Analytics',
+      text: "Sauvegarde Bowling Analytics. Envoyez ce fichier à votre PC (Quick Share, e-mail, Drive...), puis dans l'application PC : Paramètres > Sauvegarde > Importer la dernière sauvegarde.",
+      files: [uri],
+    });
   } else {
     const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     const a = document.createElement('a');
