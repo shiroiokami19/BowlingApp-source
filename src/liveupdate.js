@@ -28,6 +28,11 @@ async function exists(path) {
   try { await Filesystem.stat({ path, directory: Directory.Data }); return true; } catch { return false; }
 }
 
+// Le plugin Android ignore "recursive" dans downloadFile : on crée les dossiers nous-mêmes.
+async function mkdirp(path) {
+  try { await Filesystem.mkdir({ path, directory: Directory.Data, recursive: true }); } catch { /* existe déjà */ }
+}
+
 export async function checkAndDownload(report) {
   if (!BASE) { report({ state: 'off' }); return; }
   report({ state: 'checking' });
@@ -46,11 +51,19 @@ export async function checkAndDownload(report) {
   }
   const tmp = `web/tmp-${m.build}`;
   try { await Filesystem.rmdir({ path: tmp, directory: Directory.Data, recursive: true }); } catch { /* absent */ }
+  await mkdirp(tmp);
   let done = 0;
+  const madeDirs = new Set();
   for (const f of m.files) {
     if (/(^|\/)\.\.(\/|$)/.test(f.path) || f.path.startsWith('/')) throw new Error('chemin invalide');
-    await Filesystem.downloadFile({ url: `${BASE}/${f.asset}`, path: `${tmp}/${f.path}`, directory: Directory.Data, recursive: true });
-    const got = await Filesystem.readFile({ path: `${tmp}/${f.path}`, directory: Directory.Data });
+    const target = `${tmp}/${f.path}`;
+    const parent = target.slice(0, target.lastIndexOf('/'));
+    if (!madeDirs.has(parent)) {
+      madeDirs.add(parent);
+      await mkdirp(parent);
+    }
+    await Filesystem.downloadFile({ url: `${BASE}/${f.asset}`, path: target, directory: Directory.Data, recursive: true });
+    const got = await Filesystem.readFile({ path: target, directory: Directory.Data });
     if ((await sha256Of(got.data)) !== f.sha256) throw new Error(`fichier corrompu : ${f.path}`);
     report({ state: 'downloading', percent: Math.round((++done / m.files.length) * 100), build: m.build, version: m.version });
   }
