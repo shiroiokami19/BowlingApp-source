@@ -424,27 +424,36 @@ export default function App() {
   const gameState = useMemo(() => getGameState(activePlayer.rolls), [activePlayer.rolls]);
   const frames = useMemo(() => calculateFrames(activePlayer.rolls), [activePlayer.rolls]);
 
-  // Interactive standing pins state for visual pin deck
-  const [customStanding, setCustomStanding] = useState(gameState.standingPins);
+  // Quilles sélectionnées = celles qui RESTENT debout après le lancer (et non celles qui tombent).
+  const [customStanding, setCustomStanding] = useState([]);
 
   useEffect(() => {
-    setCustomStanding(gameState.standingPins);
+    setCustomStanding([]);
   }, [activePlayer.rolls, currentPlayerIdx, gameState.standingPins]);
+
+  const rackStanding = customStanding.filter((id) => gameState.standingPins.includes(id));
+  const rackKnocked = gameState.standingPins.length - rackStanding.length;
 
   const togglePin = (pinId) => {
     if (gameState.complete) return;
-    if (!gameState.standingPins.includes(pinId)) return; // Already knocked down on previous ball
+    if (!gameState.standingPins.includes(pinId)) return; // Déjà tombée au lancer précédent
     setCustomStanding((prev) =>
       prev.includes(pinId) ? prev.filter((id) => id !== pinId) : [...prev, pinId]
     );
   };
 
+  const selectAllStanding = () => {
+    if (!gameState.complete) setCustomStanding([...gameState.standingPins]);
+  };
+
+  const clearStanding = () => {
+    if (!gameState.complete) setCustomStanding([]);
+  };
+
   const submitVisualRack = () => {
     if (gameState.complete) return;
-    // On ne garde que les quilles réellement debout pour ce lancer.
-    const standing = customStanding.filter((id) => gameState.standingPins.includes(id));
-    const knocked = gameState.standingPins.length - standing.length;
-    recordRoll(knocked, false, standing);
+    // Les quilles sélectionnées sont celles qui restent debout.
+    recordRoll(rackKnocked, false, rackStanding);
   };
 
   const recordRoll = (pinsCount, foul = false, explicitStanding = null) => {
@@ -831,7 +840,7 @@ export default function App() {
           <form onSubmit={finishWelcome} className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-2xl">
             <h2 className="text-xl font-bold text-white">Bienvenue !</h2>
             <ul className="text-sm text-slate-300 space-y-1.5 list-disc pl-5">
-              <li>À chaque lancer, touche les quilles tombées ou le chiffre correspondant.</li>
+              <li>À chaque lancer, touche les quilles qui restent debout, ou saisis le chiffre correspondant.</li>
               <li>La partie s'enregistre toute seule à la fin.</li>
               <li>Une erreur ? Appuie sur « Annuler » juste après.</li>
             </ul>
@@ -1122,21 +1131,32 @@ export default function App() {
                       Sélecteur Visuel des Quilles (Leaves & Splits)
                     </h3>
                     <p className="text-xs text-slate-400">
-                      Cliquez sur les quilles tombées pour enregistrer précisément les quilles restantes
+                      Touchez les quilles qui restent debout après ce lancer. Les autres sont comptées comme abattues.
                     </p>
                   </div>
-                  {isSplit(customStanding) && (
-                    <span className="px-2.5 py-1 rounded-full bg-rose-500/20 border border-rose-500 text-rose-400 text-xs font-bold">
+                  {isSplit(rackStanding) && (
+                    <span className="shrink-0 whitespace-nowrap px-2.5 py-1 rounded-full bg-rose-500/20 border border-rose-500 text-rose-400 text-xs font-bold">
                       SPLIT DÉTECTÉ
                     </span>
                   )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 mb-2">
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded-full bg-white border-2 border-rose-600 inline-block" />
+                    Reste debout
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded-full bg-amber-500/30 border border-amber-500 inline-block" />
+                    Tombée
+                  </span>
                 </div>
 
                 <div className="bg-slate-950 border border-slate-800/80 rounded-xl p-6 flex flex-col items-center justify-center my-3">
                   <div className="relative w-64 h-56">
                     {PIN_POSITIONS.map((pin) => {
                       const available = gameState.standingPins.includes(pin.id);
-                      const stillStanding = customStanding.includes(pin.id);
+                      const remains = rackStanding.includes(pin.id);
                       const top = pin.row * 52 + 8;
                       const left = pin.col * 64 + 16;
 
@@ -1145,13 +1165,15 @@ export default function App() {
                           key={pin.id}
                           disabled={!available || gameState.complete}
                           onClick={() => togglePin(pin.id)}
+                          aria-pressed={remains}
+                          title={available ? `Quille ${pin.id} : ${remains ? 'reste debout' : 'tombée'}` : `Quille ${pin.id} : déjà tombée`}
                           style={{ top: `${top}px`, left: `${left}px` }}
                           className={`absolute w-11 h-11 rounded-full font-bold text-sm flex items-center justify-center transition-all transform ${
                             !available
                               ? 'bg-slate-900 border border-slate-800 text-slate-700 opacity-30 cursor-not-allowed'
-                              : stillStanding
+                              : remains
                               ? 'bg-white text-slate-950 border-4 border-rose-600 shadow-lg hover:scale-105'
-                              : 'bg-amber-500/20 border-2 border-amber-500 text-amber-400 scale-90'
+                              : 'bg-amber-500/20 border-2 border-amber-500 text-amber-400 scale-90 hover:scale-95'
                           }`}
                         >
                           {pin.id}
@@ -1159,24 +1181,37 @@ export default function App() {
                       );
                     })}
                   </div>
-                  <div className="text-xs text-slate-400 mt-2">
-                    Quilles abattues sur ce lancer :{' '}
-                    <strong className="text-amber-400">
-                      {gameState.standingPins.length - customStanding.length}
-                    </strong>{' '}
-                    | Restantes :{' '}
+                  <div className="text-xs text-slate-400 mt-2 text-center">
+                    Restantes :{' '}
                     <strong className="text-white">
-                      {customStanding.length > 0 ? [...customStanding].sort((a, b) => a - b).join(', ') : 'Aucune'}
-                    </strong>
+                      {rackStanding.length > 0 ? [...rackStanding].sort((a, b) => a - b).join(', ') : 'Aucune'}
+                    </strong>{' '}
+                    | Abattues : <strong className="text-amber-400">{rackKnocked}</strong>
                   </div>
                 </div>
 
+                <div className="flex gap-2">
+                  <button
+                    onClick={selectAllStanding}
+                    disabled={gameState.complete}
+                    className="flex-1 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-medium transition"
+                  >
+                    Toutes restent
+                  </button>
+                  <button
+                    onClick={clearStanding}
+                    disabled={gameState.complete}
+                    className="flex-1 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-medium transition"
+                  >
+                    Toutes tombent
+                  </button>
+                </div>
                 <button
                   onClick={submitVisualRack}
                   disabled={gameState.complete}
-                  className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-bold text-sm transition"
+                  className="w-full mt-2 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-bold text-sm transition"
                 >
-                  Valider cette configuration ({gameState.standingPins.length - customStanding.length} quilles)
+                  Valider : {rackStanding.length} restante{rackStanding.length > 1 ? 's' : ''} — {rackKnocked} abattue{rackKnocked > 1 ? 's' : ''}
                 </button>
               </div>
 
@@ -1234,7 +1269,7 @@ export default function App() {
                 </div>
 
                 <div className="mt-6 bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-xs text-slate-400 flex items-center justify-between">
-                  <span>Astuce : Utilisez le visuel à gauche pour tracker vos conversions de quille 10 et splits.</span>
+                  <span>Astuce : touchez les quilles qui restent debout à gauche pour suivre vos conversions de quille 10 et vos splits.</span>
                   <ChevronRight className="w-4 h-4 text-amber-500 shrink-0" />
                 </div>
               </div>
