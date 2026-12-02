@@ -6,7 +6,10 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const MIN_SHELL = 3; // à augmenter si vous ajoutez un plugin natif (Android) ou une API Electron
+const MIN_SHELL = 2; // niveau minimal pour appliquer le bundle : 2 = Filesystem/Share (Android 1.2+) et Electron.
+// Ne pas exiger le niveau 3 (photo/OCR) ici : le bundle se dégrade tout seul
+// (photo via sélecteur intégré, OCR masqué) et les anciennes versions se
+// mettent ainsi à jour SANS réinstaller l'APK ni l'exe.
 const root = path.join(__dirname, '..');
 const out = path.join(root, 'bundle-out');
 const dist = path.join(root, 'dist');

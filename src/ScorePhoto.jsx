@@ -6,16 +6,46 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { parseScoreSheet, frameNotation, parseFrameCell, framesToRolls, framesTotal } from './scorephoto.js';
+import { openExternal } from './updater.js';
 
 const SheetOcr = registerPlugin('SheetOcr');
 
 const PHOTO_KEY = 'bowling_sheet_photo_v2';
 const PHOTO_FILE = 'sheet-photo.jpg';
 const EMPTY_CELLS = Array(10).fill('');
+const RELEASE_URL = 'https://github.com/shiroiokami19/BowlingApp-releases/releases/latest';
 
 const ocrAvailable = () => {
   try { return Capacitor.isPluginAvailable('SheetOcr'); } catch { return false; }
 };
+
+const cameraAvailable = () => {
+  try { return Capacitor.isPluginAvailable('Camera'); } catch { return false; }
+};
+
+// Repli sans plugin natif : le WebView Android et Electron savent ouvrir
+// l'appareil photo ou un fichier image avec un simple <input type="file">.
+const fileToDataUrl = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onerror = () => reject(new Error('lecture du fichier impossible'));
+  reader.onload = () => {
+    const img = new Image();
+    img.onerror = () => reject(new Error('image illisible'));
+    img.onload = () => {
+      const max = 1800;
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/jpeg', 0.82));
+    };
+    img.src = String(reader.result);
+  };
+  reader.readAsDataURL(file);
+});
 
 // Visionneuse plein écran : zoom (boutons, pincement) et déplacement.
 function ZoomViewer({ src, onClose }) {
@@ -104,6 +134,8 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
   const [zoom, setZoom] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const inputs = useRef([]);
+  const fileInput = useRef(null);
+  const android = Capacitor.getPlatform() === 'android';
 
   const notify = (has) => { try { onPhotoChange?.(has); } catch { /* ignore */ } };
 
@@ -157,7 +189,44 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
     }
   }, [resetToken]);
 
+  const handlePickedFile = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    setBusy('photo');
+    setError('');
+    setConfirmReplace(false);
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      setPhoto(dataUrl);
+      setCells(EMPTY_CELLS);
+      setOcr({ status: 'idle' });
+      await storePhoto(dataUrl);
+      notify(true);
+    } catch (err) {
+      setError(`Photo impossible : ${String((err && err.message) || err)}`);
+    } finally {
+      setBusy(null);
+      if (fileInput.current) fileInput.current.value = '';
+    }
+  };
+
+  const pickFile = (capture) => {
+    const el = fileInput.current;
+    if (!el) return;
+    setError('');
+    if (capture) el.setAttribute('capture', 'environment');
+    else el.removeAttribute('capture');
+    el.value = '';
+    el.click();
+  };
+
   const takePhoto = async (source) => {
+    // Sans plugin Camera (PC, ou ancienne version Android), on passe par le
+    // sélecteur intégré : l'appli se met à jour sans réinstallation.
+    if (!cameraAvailable()) {
+      pickFile(source === CameraSource.Camera);
+      return;
+    }
     setBusy('photo');
     setError('');
     setConfirmReplace(false);
@@ -189,7 +258,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
   const runOcr = async () => {
     if (!photo) return;
     if (!ocrAvailable()) {
-      setError("La lecture automatique n'est disponible que dans l'application Android. Tu peux saisir les cases à la main.");
+      setError("La lecture automatique nécessite la version Android 1.4.0 (une seule installation, données conservées). Tu peux saisir les cases à la main.");
       return;
     }
     setBusy('ocr');
@@ -287,7 +356,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                     className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition"
                   >
                     {busy === 'photo' ? <Loader2 className="w-4 h-4 animate-spin" /> : <CameraIcon className="w-4 h-4" />}
-                    Prendre une photo
+                    {android ? 'Prendre une photo' : 'Choisir une photo'}
                   </button>
                   <button
                     onClick={() => takePhoto(CameraSource.Photos)}
@@ -295,7 +364,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                     className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-medium text-sm transition"
                   >
                     <ImagePlus className="w-4 h-4" />
-                    Choisir dans la galerie
+                    {android ? 'Choisir dans la galerie' : 'Parcourir les fichiers'}
                   </button>
                 </div>
               </div>
@@ -345,12 +414,24 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                     <div>
                       <p className="text-sm font-bold text-white">Lecture automatique</p>
                       <p className="text-xs text-slate-400">
-                        {ocrAvailable() ? 'Feuilles imprimées ou écrans nets. Vérifie toujours les cases.' : "Disponible dans l'application Android. Saisie manuelle possible ici."}
+                        {ocrAvailable()
+                          ? 'Feuilles imprimées ou écrans nets. Vérifie toujours les cases.'
+                          : android
+                            ? "La lecture auto arrive avec l'application Android 1.4.0. Les cases restent modifiables à la main."
+                            : "La lecture auto est disponible dans l'application Android. Ici, saisis les cases à la main."}
                       </p>
+                      {!ocrAvailable() && android && (
+                        <button
+                          onClick={() => openExternal(RELEASE_URL)}
+                          className="text-[11px] text-sky-300 underline mt-0.5"
+                        >
+                          Installer la mise à jour (une seule fois)
+                        </button>
+                      )}
                     </div>
                     <button
                       onClick={runOcr}
-                      disabled={busy === 'ocr'}
+                      disabled={busy === 'ocr' || !ocrAvailable()}
                       className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition"
                     >
                       {busy === 'ocr' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
@@ -471,6 +552,15 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
           </div>
         </div>
       </div>
+      <input
+        ref={fileInput}
+        type="file"
+        accept="image/*"
+        onChange={handlePickedFile}
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+      />
       {zoom && photo && <ZoomViewer src={photo} onClose={() => setZoom(false)} />}
     </>
   );
