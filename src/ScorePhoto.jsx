@@ -290,7 +290,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
           if (p.phase === 'recognize') {
             setOcr((o) => ({ ...o, status: 'running', phase: 'recognize', progress: p.progress || 0 }));
           } else {
-            setOcr((o) => ({ ...o, status: 'running', phase: 'load', statusText: p.status || '' }));
+            setOcr((o) => ({ ...o, status: 'running', phase: 'load', statusText: p.status || '', progress: p.progress || 0 }));
           }
         });
         detections = result && result.textDetections;
@@ -473,7 +473,9 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                       {busy === 'ocr'
                         ? (ocr.phase === 'recognize' && ocr.progress > 0
                           ? `Lecture ${Math.round(ocr.progress * 100)} %`
-                          : 'Préparation…')
+                          : ocr.phase === 'load' && ocr.progress > 0
+                            ? `Moteur ${Math.round(ocr.progress * 100)} %`
+                            : 'Préparation…')
                         : ocr.status === 'done' ? 'Relire' : 'Lire les scores'}
                     </button>
                   </div>

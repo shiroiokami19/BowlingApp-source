@@ -29,6 +29,7 @@ const acquireWorker = async () => {
       logger: (m) => {
         try { progressCb?.(m); } catch { /* interface fermée */ }
       },
+      gzip: true,
     });
   })().catch((e) => {
     workerPromise = null;
@@ -140,7 +141,7 @@ export async function recognizeSheet(dataUrl, onProgress) {
   progressCb = (m) => {
     if (!onProgress || !m) return;
     if (m.status === 'recognizing text') onProgress({ phase: 'recognize', progress: m.progress || 0 });
-    else if (m.status) onProgress({ phase: 'load', status: m.status });
+    else if (m.status) onProgress({ phase: 'load', status: m.status, progress: m.progress || 0 });
   };
   try {
     const worker = await acquireWorker();
