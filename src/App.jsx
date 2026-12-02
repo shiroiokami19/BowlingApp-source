@@ -230,6 +230,45 @@ function getGameState(rolls) {
 // Une partie sans étiquette (anciennes versions) est considérée comme un entraînement
 const gameMode = (g) => (g.mode === 'competition' ? 'competition' : 'training');
 
+// ---------- Filtres de période des statistiques ----------
+const STATS_PERIODS = [
+  ['ALL', 'Tout'],
+  ['3d', '3 jours'],
+  ['7d', '1 semaine'],
+  ['1m', '1 mois'],
+  ['3m', '3 mois'],
+  ['1y', '1 an'],
+];
+
+const STATS_PERIOD_HINTS = {
+  ALL: "sur l'ensemble de vos parties enregistrées",
+  '3d': 'sur les 3 derniers jours',
+  '7d': 'sur la dernière semaine',
+  '1m': 'sur le dernier mois',
+  '3m': 'sur les 3 derniers mois',
+  '1y': 'sur les 12 derniers mois',
+};
+
+// Début de période (minuit local), ou null pour « Tout ».
+const statsPeriodStart = (period) => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  if (period === '3d') d.setDate(d.getDate() - 2);
+  else if (period === '7d') d.setDate(d.getDate() - 6);
+  else if (period === '1m') d.setMonth(d.getMonth() - 1);
+  else if (period === '3m') d.setMonth(d.getMonth() - 3);
+  else if (period === '1y') d.setFullYear(d.getFullYear() - 1);
+  else return null;
+  return d;
+};
+
+// Une partie sans date (anciennes données) reste visible quel que soit le filtre.
+const inStatsPeriod = (g, start) => {
+  if (!start || !g || typeof g.date !== 'string') return true;
+  const t = new Date(`${g.date}T00:00:00`).getTime();
+  return Number.isNaN(t) || t >= start.getTime();
+};
+
 // ---------- Chargement sûr des données locales ----------
 // Un fichier localStorage abîmé ne doit jamais empêcher l'application de démarrer.
 
@@ -341,6 +380,7 @@ export default function App() {
   const [mode, setMode] = useState(() => (readLocal('bowling_mode') === 'competition' ? 'competition' : 'training'));
   const [eventName, setEventName] = useState(() => readLocal('bowling_event') || '');
   const [statsMode, setStatsMode] = useState('ALL'); // ALL | training | competition
+  const [statsPeriod, setStatsPeriod] = useState('ALL'); // ALL | 3d | 7d | 1m | 3m | 1y
   const [historyMode, setHistoryMode] = useState('ALL');
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
@@ -600,8 +640,11 @@ export default function App() {
 
   // Continuous Statistics Engine
   const stats = useMemo(() => {
+    const periodStart = statsPeriodStart(statsPeriod);
     const filteredGames = history.filter(
-      (g) => (selectedStatsPlayer === 'ALL' || g.player === selectedStatsPlayer) && (statsMode === 'ALL' || gameMode(g) === statsMode)
+      (g) => (selectedStatsPlayer === 'ALL' || g.player === selectedStatsPlayer) &&
+        (statsMode === 'ALL' || gameMode(g) === statsMode) &&
+        inStatsPeriod(g, periodStart)
     );
 
     if (filteredGames.length === 0) {
@@ -723,11 +766,14 @@ export default function App() {
       frameAvgs,
       chronoGames: chrono.slice(-12)
     };
-  }, [history, selectedStatsPlayer, statsMode]);
+  }, [history, selectedStatsPlayer, statsMode, statsPeriod]);
 
-  // Comparaison entraînement / compétition (selon le joueur choisi)
+  // Comparaison entraînement / compétition (selon le joueur et la période choisis)
   const modeCompare = useMemo(() => {
-    const base = history.filter((g) => selectedStatsPlayer === 'ALL' || g.player === selectedStatsPlayer);
+    const periodStart = statsPeriodStart(statsPeriod);
+    const base = history.filter(
+      (g) => (selectedStatsPlayer === 'ALL' || g.player === selectedStatsPlayer) && inStatsPeriod(g, periodStart)
+    );
     const calc = (m) => {
       const gs = base.filter((g) => gameMode(g) === m);
       if (!gs.length) return null;
@@ -737,7 +783,7 @@ export default function App() {
     const training = calc('training');
     const competition = calc('competition');
     return { training, competition, diff: training && competition ? competition.avg - training.avg : null };
-  }, [history, selectedStatsPlayer]);
+  }, [history, selectedStatsPlayer, statsPeriod]);
 
   const shownHistory = useMemo(
     () => history.filter((g) => historyMode === 'ALL' || gameMode(g) === historyMode),
@@ -1292,38 +1338,66 @@ export default function App() {
         {activeTab === 'stats' && (
           <div className="space-y-6">
             {/* Filter Header */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-bold text-white">Analyse Statistique Continue</h2>
-                <p className="text-xs text-slate-400">Calculée automatiquement sur l'ensemble de vos parties enregistrées</p>
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-bold text-white">Analyse Statistique Continue</h2>
+                  <p className="text-xs text-slate-400">
+                    Calculée automatiquement {STATS_PERIOD_HINTS[statsPeriod]}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800">
+                    {[['ALL', 'Tout'], ['training', 'Entraînement'], ['competition', 'Compétition']].map(([k, l]) => (
+                      <button
+                        key={k}
+                        onClick={() => setStatsMode(k)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                          statsMode === k ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {l}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-400">Joueur :</span>
+                    <select
+                      value={selectedStatsPlayer}
+                      onChange={(e) => setSelectedStatsPlayer(e.target.value)}
+                      className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+                    >
+                      <option value="ALL">Tous les joueurs</option>
+                      {uniquePlayers.map((name) => (
+                        <option key={name} value={name}>{name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-3">
-              <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800">
-                {[['ALL', 'Tout'], ['training', 'Entraînement'], ['competition', 'Compétition']].map(([k, l]) => (
-                  <button
-                    key={k}
-                    onClick={() => setStatsMode(k)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                      statsMode === k ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {l}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-400">Joueur :</span>
-                <select
-                  value={selectedStatsPlayer}
-                  onChange={(e) => setSelectedStatsPlayer(e.target.value)}
-                  className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
-                >
-                  <option value="ALL">Tous les joueurs</option>
-                  {uniquePlayers.map((name) => (
-                    <option key={name} value={name}>{name}</option>
+
+              {/* Période */}
+              <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800">
+                <span className="text-xs text-slate-400 mr-1">Période :</span>
+                <div className="flex flex-wrap bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1">
+                  {STATS_PERIODS.map(([k, l]) => (
+                    <button
+                      key={k}
+                      onClick={() => setStatsPeriod(k)}
+                      aria-pressed={statsPeriod === k}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                        statsPeriod === k ? 'bg-sky-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {l}
+                    </button>
                   ))}
-                </select>
-              </div>
+                </div>
+                {stats && (
+                  <span className="text-xs text-slate-400 sm:ml-auto">
+                    {stats.gamesCount} partie{stats.gamesCount > 1 ? 's' : ''} sur la période
+                  </span>
+                )}
               </div>
             </div>
 
@@ -1354,7 +1428,9 @@ export default function App() {
 
             {!stats ? (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center text-slate-400">
-                Aucune partie enregistrée pour ce filtre. Jouez et sauvegardez une partie pour voir les statistiques !
+                Aucune partie enregistrée {statsPeriod === 'ALL' ? 'pour ce filtre' : STATS_PERIOD_HINTS[statsPeriod]}.
+                {statsPeriod !== 'ALL' && ' Essaie une période plus large ou choisis « Tout ».'}
+                {' '}Joue et sauvegarde une partie pour voir les statistiques !
               </div>
             ) : (
               <>
