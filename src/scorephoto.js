@@ -30,7 +30,14 @@ const onlyMarks = (text) => {
     .join(' ');
   const mapped = [...raw].map(normalizeChar).join('').replace(/[^0-9X/\-F]/g, '');
   const start = mapped.search(/[0-9X]/);
-  const body = start > 0 ? mapped.slice(start) : mapped;
+  let body = start > 0 ? mapped.slice(start) : mapped;
+  // Numéros de cases imprimés sur la même ligne que la partie :
+  // « 1 2 3 4 5 6 7 8 9 10 » ne doit pas être lu comme les 10 frames.
+  if (body.startsWith('12345678910')) {
+    const rest = body.slice(11);
+    if (/[X/]/.test(rest)) body = rest;
+    else if (!rest) return [];
+  }
   return [...body].filter((c) => MARKS.has(c));
 };
 
