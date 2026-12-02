@@ -6,6 +6,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { parseScoreSheet, frameNotation, parseFrameCell, framesToRolls, framesTotal } from './scorephoto.js';
+import { recognizeSheet, webOcrSupported } from './ocr-web.js';
 import { openExternal } from './updater.js';
 
 const SheetOcr = registerPlugin('SheetOcr');
@@ -15,9 +16,14 @@ const PHOTO_FILE = 'sheet-photo.jpg';
 const EMPTY_CELLS = Array(10).fill('');
 const RELEASE_URL = 'https://github.com/shiroiokami19/BowlingApp-releases/releases/latest';
 
-const ocrAvailable = () => {
+// Plugin natif (ML Kit) présent à partir de l'APK 1.4.0.
+const nativeOcrAvailable = () => {
   try { return Capacitor.isPluginAvailable('SheetOcr'); } catch { return false; }
 };
+
+// Sinon on utilise Tesseract.js dans la page : PC, Android 1.2.1/1.3.0,
+// émulateurs… La lecture reste locale, sans réinstallation.
+const ocrAvailable = () => nativeOcrAvailable() || webOcrSupported();
 
 const cameraAvailable = () => {
   try { return Capacitor.isPluginAvailable('Camera'); } catch { return false; }
@@ -33,14 +39,21 @@ const fileToDataUrl = (file) => new Promise((resolve, reject) => {
     img.onerror = () => reject(new Error('image illisible'));
     img.onload = () => {
       const max = 1800;
-      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const largest = Math.max(img.width, img.height);
+      // Petite image (capture d'écran, feuille déjà recadrée) : on garde le
+      // fichier d'origine. Le ré-encoder en JPEG dégrade les petits chiffres.
+      if (largest <= max) {
+        resolve(String(reader.result));
+        return;
+      }
+      const scale = max / largest;
       const w = Math.max(1, Math.round(img.width * scale));
       const h = Math.max(1, Math.round(img.height * scale));
       const canvas = document.createElement('canvas');
       canvas.width = w;
       canvas.height = h;
       canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-      resolve(canvas.toDataURL('image/jpeg', 0.82));
+      resolve(canvas.toDataURL('image/jpeg', 0.9));
     };
     img.src = String(reader.result);
   };
@@ -258,26 +271,48 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
   const runOcr = async () => {
     if (!photo) return;
     if (!ocrAvailable()) {
-      setError("La lecture automatique nécessite la version Android 1.4.0 (une seule installation, données conservées). Tu peux saisir les cases à la main.");
+      setError("La lecture automatique n'est pas disponible sur cet appareil. Tu peux saisir les cases à la main.");
       return;
     }
+    const native = nativeOcrAvailable();
     setBusy('ocr');
     setError('');
     setConfirmReplace(false);
-    setOcr({ status: 'running' });
+    setOcr({ status: 'running', native, phase: native ? 'native' : 'load', progress: 0 });
     try {
-      const result = await SheetOcr.detectText({ base64: photo.split(',')[1] || photo });
-      const parsed = parseScoreSheet(result && result.textDetections);
-      setOcr({ status: 'done', ...parsed, selected: parsed.best ? parsed.best.index : null });
+      let detections;
+      if (native) {
+        const result = await SheetOcr.detectText({ base64: photo.split(',')[1] || photo });
+        detections = result && result.textDetections;
+      } else {
+        const result = await recognizeSheet(photo, (p) => {
+          if (!p) return;
+          if (p.phase === 'recognize') {
+            setOcr((o) => ({ ...o, status: 'running', phase: 'recognize', progress: p.progress || 0 }));
+          } else {
+            setOcr((o) => ({ ...o, status: 'running', phase: 'load', statusText: p.status || '' }));
+          }
+        });
+        detections = result && result.textDetections;
+      }
+      const parsed = parseScoreSheet(detections);
+      setOcr({ status: 'done', native, ...parsed, selected: parsed.best ? parsed.best.index : null });
       setCells(parsed.best ? parsed.best.notation : EMPTY_CELLS);
       if (!parsed.lines.length) {
         setError("Aucun texte détecté. Cadre toute la feuille et évite les reflets, ou saisis les cases à la main.");
       } else if (!parsed.best) {
         setError("Le texte est détecté mais aucune partie complète n'a été reconnue. Choisis une autre ligne ou corrige les cases à la main.");
+      } else if (parsed.target !== null && parsed.best.total !== null && !parsed.best.matchesTotal) {
+        setError(`La ligne lue donne ${parsed.best.total} points alors que le total de la feuille indique ${parsed.target}. Vérifie les cases avant de valider.`);
       }
     } catch (e) {
-      setOcr({ status: 'error' });
-      setError(`Lecture impossible : ${String((e && e.message) || e)}`);
+      setOcr({ status: 'error', native });
+      const msg = String((e && e.message) || e);
+      if (!native && /fetch|network|load|import|wasm|worker/i.test(msg)) {
+        setError("Le moteur de lecture n'a pas pu être téléchargé. Vérifie la connexion Internet, ou installe l'application Android 1.4.0 pour une lecture hors ligne.");
+      } else {
+        setError(`Lecture impossible : ${msg}`);
+      }
     } finally {
       setBusy(null);
     }
@@ -414,18 +449,18 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                     <div>
                       <p className="text-sm font-bold text-white">Lecture automatique</p>
                       <p className="text-xs text-slate-400">
-                        {ocrAvailable()
-                          ? 'Feuilles imprimées ou écrans nets. Vérifie toujours les cases.'
-                          : android
-                            ? "La lecture auto arrive avec l'application Android 1.4.0. Les cases restent modifiables à la main."
-                            : "La lecture auto est disponible dans l'application Android. Ici, saisis les cases à la main."}
+                        {nativeOcrAvailable()
+                          ? 'Lecture locale (ML Kit). Feuilles imprimées ou écrans nets. Vérifie toujours les cases.'
+                          : ocrAvailable()
+                            ? 'Lecture locale dans la page. La première fois, le moteur se télécharge (connexion requise). Vérifie toujours les cases.'
+                            : "La lecture automatique n'est pas disponible ici. Saisis les cases à la main."}
                       </p>
-                      {!ocrAvailable() && android && (
+                      {!nativeOcrAvailable() && android && (
                         <button
                           onClick={() => openExternal(RELEASE_URL)}
                           className="text-[11px] text-sky-300 underline mt-0.5"
                         >
-                          Installer la mise à jour (une seule fois)
+                          Installer l'application 1.4.0 (optionnel, lecture hors ligne plus rapide)
                         </button>
                       )}
                     </div>
@@ -435,7 +470,11 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                       className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition"
                     >
                       {busy === 'ocr' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
-                      {busy === 'ocr' ? 'Lecture…' : ocr.status === 'done' ? 'Relire' : 'Lire les scores'}
+                      {busy === 'ocr'
+                        ? (ocr.phase === 'recognize' && ocr.progress > 0
+                          ? `Lecture ${Math.round(ocr.progress * 100)} %`
+                          : 'Préparation…')
+                        : ocr.status === 'done' ? 'Relire' : 'Lire les scores'}
                     </button>
                   </div>
 

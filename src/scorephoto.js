@@ -5,21 +5,33 @@ const MARKS = new Set('0123456789X/-F');
 const FULL_RACK = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 // Corrige les confusions classiques de l'OCR sans toucher aux symboles du bowling.
+// Attention : le trait vertical « | » est un séparateur de cases, pas un 1.
 const normalizeChar = (c) => {
-  if (c === 'O' || c === 'Q') return '0';
-  if (c === 'I' || c === 'L' || c === '|') return '1';
+  if (c === 'O' || c === 'Q' || c === 'D') return '0';
+  if (c === 'I' || c === 'L') return '1';
   if (c === 'Z') return '2';
+  if (c === 'S') return '5';
+  if (c === 'G') return '6';
+  if (c === 'T') return '7';
+  if (c === 'A') return '4';
   if (c === 'B') return '8';
   return c;
 };
 
-// On ignore le nom du joueur en tête de ligne (il contient des lettres qui
-// ressemblent à des chiffres) et on ne garde que les symboles de score.
+// On ignore le nom du joueur (un mot de 3 lettres ou plus) et on ne garde que
+// les symboles de score. Les traits de grille et la ponctuation sont supprimés,
+// PUIS les confusions sont corrigées : « s » devient 5 et « | » n'est jamais 1.
 const onlyMarks = (text) => {
-  const raw = String(text || '').toUpperCase();
-  const start = raw.search(/[0-9X/\-F]/);
-  const body = start > 0 ? raw.slice(start) : raw;
-  return [...body].map(normalizeChar).filter((c) => MARKS.has(c));
+  const raw = String(text || '')
+    .toUpperCase()
+    .replace(/[|[\](){}.,:;'"!?+=*#@%&_\\^~<>]/g, ' ')
+    .split(/\s+/)
+    .filter((tok) => tok && !/^[A-Z]{3,}$/.test(tok))
+    .join(' ');
+  const mapped = [...raw].map(normalizeChar).join('').replace(/[^0-9X/\-F]/g, '');
+  const start = mapped.search(/[0-9X]/);
+  const body = start > 0 ? mapped.slice(start) : mapped;
+  return [...body].filter((c) => MARKS.has(c));
 };
 
 // ---------- Regroupement du texte détecté en lignes ----------
@@ -209,27 +221,47 @@ export function parseFrameCell(text, frameNo) {
   return complete.balls;
 }
 
+// Repère la ligne des totaux cumulés (plusieurs nombres à 2-3 chiffres, sans
+// strike ni spare). Le dernier total sert à vérifier la partie reconnue.
+function totalsFromLines(lines) {
+  const best = lines
+    .filter((l) => !/[X/]/.test(l.text.toUpperCase()))
+    .map((l) => (l.text.match(/\b\d{1,3}\b/g) || []).map(Number))
+    .filter((nums) => nums.length >= 7 && nums.filter((n) => n > 9).length >= 4)
+    .sort((a, b) => b.length - a.length)[0];
+  return best || [];
+}
+
 // Analyse les lignes OCR et renvoie la meilleure lecture, prête à être corrigée.
 export function parseScoreSheet(detections) {
   const lines = groupTextLines(detections);
+  const totals = totalsFromLines(lines);
+  const target = totals.length ? totals[totals.length - 1] : null;
+
   const candidates = lines.map((line, index) => {
     const chars = onlyMarks(line.text);
     const parsed = parseLine(chars);
     const complete = parsed && parsed.frames.length === 10 ? parsed : null;
+    const total = complete ? framesTotal(complete.frames) : null;
     return {
       index,
       text: line.text,
       frames: complete ? complete.frames : null,
       cost: complete ? complete.cost : Infinity,
       notation: complete ? complete.frames.map((f, i) => frameNotation(f, i + 1)) : [],
+      total,
+      matchesTotal: target !== null && total === target,
     };
   });
 
   const best = candidates
     .filter((c) => c.frames)
-    .sort((a, b) => a.cost - b.cost)[0] || null;
+    .sort((a, b) => {
+      if (a.matchesTotal !== b.matchesTotal) return a.matchesTotal ? -1 : 1;
+      return a.cost - b.cost;
+    })[0] || null;
 
-  return { lines, candidates, best };
+  return { lines, candidates, best, totals, target };
 }
 
 // Convertit 10 frames en lancers compatibles avec l'application.
