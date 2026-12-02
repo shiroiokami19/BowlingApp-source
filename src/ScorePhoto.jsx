@@ -13,7 +13,29 @@ const SheetOcr = registerPlugin('SheetOcr');
 
 const PHOTO_KEY = 'bowling_sheet_photo_v2';
 const PHOTO_FILE = 'sheet-photo.jpg';
+const CELLS_KEY = 'bowling_sheet_cells_v1';
 const EMPTY_CELLS = Array(10).fill('');
+
+// Relit un brouillon de cases (même incomplet) en ignorant d'éventuelles
+// valeurs abîmées. Permet de reprendre la feuille plus tard sans la perdre.
+const loadCells = () => {
+  try {
+    const raw = localStorage.getItem(CELLS_KEY);
+    const arr = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(arr) && arr.length === 10) {
+      return arr.map((v) => String(v || '').toUpperCase().replace(/[^0-9X/\-F]/g, '').slice(0, 3));
+    }
+  } catch { /* stockage indisponible */ }
+  return EMPTY_CELLS;
+};
+
+// Retrouve le vrai type de l'image enregistrée (photo PNG ou JPEG).
+const imageMime = (base64) => {
+  if (base64.startsWith('iVBOR')) return 'image/png';
+  if (base64.startsWith('R0lGOD')) return 'image/gif';
+  if (base64.startsWith('UklGR')) return 'image/webp';
+  return 'image/jpeg';
+};
 const RELEASE_URL = 'https://github.com/shiroiokami19/BowlingApp-releases/releases/latest';
 
 // Plugin natif (ML Kit) présent à partir de l'APK 1.4.0.
@@ -143,7 +165,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
   const [busy, setBusy] = useState(null); // 'photo' | 'ocr'
   const [error, setError] = useState('');
   const [ocr, setOcr] = useState({ status: 'idle' });
-  const [cells, setCells] = useState(EMPTY_CELLS);
+  const [cells, setCells] = useState(loadCells);
   const [zoom, setZoom] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const inputs = useRef([]);
@@ -151,6 +173,17 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
   const android = Capacitor.getPlatform() === 'android';
 
   const notify = (has) => { try { onPhotoChange?.(has); } catch { /* ignore */ } };
+
+  // Les cases sont enregistrées à chaque frappe, même si la partie n'est pas
+  // complète : on peut fermer l'appli et revenir finir la feuille plus tard.
+  useEffect(() => {
+    try { localStorage.setItem(CELLS_KEY, JSON.stringify(cells)); } catch { /* stockage plein */ }
+  }, [cells]);
+
+  const clearCells = () => {
+    setCells(EMPTY_CELLS);
+    try { localStorage.removeItem(CELLS_KEY); } catch { /* ignore */ }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -163,7 +196,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
           return;
         }
         const { data } = await Filesystem.readFile({ path: PHOTO_FILE, directory: Directory.Data });
-        if (alive && typeof data === 'string') { setPhoto(`data:image/jpeg;base64,${data}`); notify(true); }
+        if (alive && typeof data === 'string') { setPhoto(`data:${imageMime(data)};base64,${data}`); notify(true); }
       } catch { /* photo absente ou illisible */ }
     })();
     return () => { alive = false; };
@@ -184,7 +217,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
 
   const clearPhoto = async () => {
     setPhoto(null);
-    setCells(EMPTY_CELLS);
+    clearCells();
     setOcr({ status: 'idle' });
     setConfirmReplace(false);
     setError('');
@@ -211,7 +244,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
     try {
       const dataUrl = await fileToDataUrl(file);
       setPhoto(dataUrl);
-      setCells(EMPTY_CELLS);
+      clearCells();
       setOcr({ status: 'idle' });
       await storePhoto(dataUrl);
       notify(true);
@@ -256,7 +289,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
       });
       if (!shot.dataUrl) throw new Error('image vide');
       setPhoto(shot.dataUrl);
-      setCells(EMPTY_CELLS);
+      clearCells();
       setOcr({ status: 'idle' });
       await storePhoto(shot.dataUrl);
       notify(true);
@@ -297,7 +330,9 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
       }
       const parsed = parseScoreSheet(detections);
       setOcr({ status: 'done', native, ...parsed, selected: parsed.best ? parsed.best.index : null });
-      setCells(parsed.best ? parsed.best.notation : EMPTY_CELLS);
+      // En cas d'échec, on garde les cases déjà saisies : l'utilisateur pourra
+      // les corriger au lieu de perdre son brouillon.
+      if (parsed.best) setCells(parsed.best.notation);
       if (!parsed.lines.length) {
         setError("Aucun texte détecté. Cadre toute la feuille et évite les reflets, ou saisis les cases à la main.");
       } else if (!parsed.best) {
@@ -513,7 +548,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                   <div className="flex items-center justify-between gap-2 mb-2">
                     <div>
                       <p className="text-sm font-bold text-white">Scores de la partie</p>
-                      <p className="text-xs text-slate-400">Modifie chaque case d'après la photo. Exemples : X, 7/, 9-, X81.</p>
+                      <p className="text-xs text-slate-400">Modifie chaque case d'après la photo. Exemples : X, 7/, 9-, X81. Brouillon enregistré automatiquement.</p>
                     </div>
                     {total !== null && (
                       <span className="shrink-0 text-xs px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/60 text-amber-300 font-bold">
@@ -548,7 +583,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                   </div>
                   {!complete && (
                     <p className="text-[11px] text-slate-500 mt-2">
-                      Les 10 cases doivent être remplies pour calculer la partie.
+                      Les 10 cases doivent être remplies pour calculer la partie. Ton brouillon est conservé même si tu fermes.
                     </p>
                   )}
                 </div>
@@ -579,7 +614,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                 </button>
 
                 <p className="text-[11px] text-slate-500">
-                  La photo reste attachée à cette partie, même si tu fermes cette fenêtre. Rien n'est écrasé avant que tu valides.
+                  La photo et les cases en cours sont enregistrées automatiquement, même si la partie n'est pas terminée. Tu peux fermer et revenir les modifier plus tard. Rien n'est écrasé avant que tu valides.
                 </p>
               </>
             )}
