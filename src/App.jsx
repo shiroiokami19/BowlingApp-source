@@ -56,7 +56,8 @@ function calculateFrames(rolls) {
         frames.push({
           frame: frameIdx + 1,
           rolls: [r1],
-          display: ['', 'X'],
+          // Même convention que la 10e frame : le X occupe la première case.
+          display: ['X', ''],
           score,
           isStrike: true,
           isSpare: false,
@@ -142,7 +143,9 @@ function calculateFrames(rolls) {
 
       if (r3 !== undefined) {
         p3 = r3.foul ? 0 : r3.pins;
-        const prevSpare = s1 && !r2.foul && r2.pins < 10 && (!r3.foul && (p2 + p3 === 10));
+        // Après un strike, les 2e et 3e lancers forment une nouvelle paire :
+        // 0 (gouttière ou faute) puis 10 = spare, noté « / ».
+        const prevSpare = s1 && p2 < 10 && !r3.foul && (p2 + p3 === 10);
         const s3 = !r3.foul && p3 === 10 && (isSpare || (!r2.foul && r2.pins === 10));
         d3 = r3.foul ? 'F' : (s3 ? 'X' : (prevSpare ? '/' : (p3 === 0 ? '-' : String(p3))));
         complete = true;
@@ -1231,8 +1234,16 @@ export default function App() {
                     {Array.from({ length: 11 }, (_, num) => {
                       const max = gameState.standingPins.length;
                       const disabled = gameState.complete || num > max;
-                      const isStrike = num === 10 && max === 10;
-                      const isSpare = num === max && max < 10 && num > 0;
+                      // Rack neuf : 1er lancer, 3e lancer de la 10e frame, ou
+                      // 2e lancer après un strike. Sur un rack entamé (après
+                      // une gouttière ou une faute), les 10 quilles = spare.
+                      const lastRoll = activePlayer.rolls[activePlayer.rolls.length - 1];
+                      const afterStrike = !!lastRoll && !lastRoll.foul && lastRoll.pins === 10;
+                      const freshRack =
+                        gameState.ball === 1 ||
+                        (gameState.frame === 10 && (gameState.ball === 3 || afterStrike));
+                      const isStrike = num === 10 && max === 10 && freshRack;
+                      const isSpare = !isStrike && num === max && num > 0;
 
                       let label = num === 0 ? '0 (Gouttière)' : String(num);
                       if (isStrike) label = 'X (Strike)';
