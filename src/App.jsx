@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Trophy, Plus, Trash2, RotateCcw, Users, BarChart3,
-  History, Target, Award, TrendingUp, CircleDot, ChevronRight, Save, Disc, Settings as SettingsIcon, Download, Dumbbell
+  History, Target, Award, TrendingUp, CircleDot, ChevronRight, Save, Disc, Settings as SettingsIcon, Download, Dumbbell,
+  Camera as CameraIcon
 } from 'lucide-react';
 import SettingsPanel from './Settings.jsx';
+import ScorePhoto from './ScorePhoto.jsx';
 import { useSettings } from './settings.js';
 import { useUpdater, openExternal } from './updater.js';
 
@@ -384,6 +386,9 @@ export default function App() {
   const [historyMode, setHistoryMode] = useState('ALL');
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const [hasSheetPhoto, setHasSheetPhoto] = useState(false);
+  const [photoReset, setPhotoReset] = useState(0);
   const [welcome, setWelcome] = useState(
     () => !readLocal('bowling_onboarded') && !readLocal('bowling_active_players') && !readLocal('bowling_history')
   );
@@ -582,6 +587,7 @@ export default function App() {
     setPlayers(players.map((p, idx) =>
       idx === currentPlayerIdx ? { ...p, rolls: [], savedId: null } : p
     ));
+    setPhotoReset((n) => n + 1);
   };
 
   // Cas rare : partie terminée mais pas encore enregistrée (ancienne version)
@@ -602,6 +608,41 @@ export default function App() {
     setHistory((h) => [entry, ...h]);
     setPlayers(players.map((p, idx) => (idx === currentPlayerIdx ? { ...p, savedId: entry.id } : p)));
     showToast(`Partie de ${activePlayer.name} (${totalScore} pts) enregistrée`);
+  };
+
+  // Remplit la partie en cours depuis la photo (lancers déjà calculés).
+  const applyParsedGame = (rolls) => {
+    if (!Array.isArray(rolls) || !rolls.length) return;
+    const snap = snapshot();
+    const pid = activePlayer.id;
+    const finished = getGameState(rolls).complete;
+    let entry = null;
+    if (finished) {
+      const nf = calculateFrames(rolls);
+      const total = nf[9]?.score ?? nf.reduce((acc, f) => (f.score !== null ? f.score : acc), 0);
+      entry = {
+        id: `g-${Date.now()}`,
+        date: new Date().toISOString().split('T')[0],
+        player: activePlayer.name,
+        ball: activePlayer.ball,
+        total,
+        rolls,
+        mode,
+        event: mode === 'competition' ? eventName.trim() : '',
+      };
+    }
+
+    setHistory((h) => {
+      const cleaned = activePlayer.savedId ? h.filter((g) => g.id !== activePlayer.savedId) : h;
+      return entry ? [entry, ...cleaned] : cleaned;
+    });
+    setPlayers((ps) => ps.map((p) => (p.id === pid ? { ...p, rolls, savedId: entry ? entry.id : null } : p)));
+    setCustomStanding([]);
+    setPhotoOpen(false);
+    showToast(
+      entry ? `Photo appliquée : ${entry.total} pts` : 'Photo appliquée à la partie',
+      () => restore(snap)
+    );
   };
 
   const addPlayer = (e) => {
@@ -807,7 +848,7 @@ export default function App() {
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans pb-12">
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] bg-emerald-600 text-white pl-5 pr-3 py-3 rounded-xl shadow-2xl flex items-center gap-3 font-medium">
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-max max-w-[92vw] bg-emerald-600 text-white pl-5 pr-3 py-3 rounded-xl shadow-2xl flex items-center gap-3 font-medium">
           <Award className="w-5 h-5 shrink-0" />
           <span className="text-sm">{toast.msg}</span>
           {toast.undo && (
@@ -1064,7 +1105,18 @@ export default function App() {
                     </span>
                   </h2>
                 </div>
-                <div className="flex items-center gap-4">
+                <div className="flex items-center gap-2 sm:gap-4">
+                  <button
+                    onClick={() => setPhotoOpen(true)}
+                    title="Photographier la feuille de score"
+                    className="relative flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium text-white transition"
+                  >
+                    <CameraIcon className="w-4 h-4" />
+                    <span className="hidden sm:inline">Photo</span>
+                    {hasSheetPhoto && (
+                      <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-slate-900" />
+                    )}
+                  </button>
                   <div className="text-right">
                     <div className="text-xs text-slate-400">Score Actuel</div>
                     <div className="text-3xl font-black text-amber-400">{currentTotal}</div>
@@ -1668,6 +1720,16 @@ export default function App() {
           </div>
         )}
       </main>
+
+      <ScorePhoto
+        open={photoOpen}
+        onClose={() => setPhotoOpen(false)}
+        onApply={applyParsedGame}
+        playerName={activePlayer.name}
+        hasProgress={activePlayer.rolls.length > 0}
+        onPhotoChange={setHasSheetPhoto}
+        resetToken={photoReset}
+      />
     </div>
   );
 }

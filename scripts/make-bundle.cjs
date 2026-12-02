@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const MIN_SHELL = 2; // à augmenter si vous ajoutez un plugin natif (Android) ou une API Electron
+const MIN_SHELL = 3; // à augmenter si vous ajoutez un plugin natif (Android) ou une API Electron
 const root = path.join(__dirname, '..');
 const out = path.join(root, 'bundle-out');
 const dist = path.join(root, 'dist');

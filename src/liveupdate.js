@@ -13,8 +13,13 @@ const getArr = (k) => { const v = getJson(k, []); return Array.isArray(v) ? v : 
 const setJson = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
 
 // Niveau de l'enveloppe native : à augmenter ici ET dans scripts/make-bundle.cjs si un plugin natif est ajouté
-export const shellLevel = () =>
-  Capacitor.isPluginAvailable('Filesystem') && Capacitor.isPluginAvailable('Share') ? 2 : 1;
+export const shellLevel = () => {
+  const has = (name) => Capacitor.isPluginAvailable(name);
+  // Niveau 3 : photo de la feuille + lecture OCR (plugins Camera et SheetOcr)
+  if (has('Camera') && has('SheetOcr')) return 3;
+  if (has('Filesystem') && has('Share')) return 2;
+  return 1;
+};
 
 async function sha256Of(b64) {
   const bin = atob(b64);

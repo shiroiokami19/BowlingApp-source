@@ -58,3 +58,61 @@ if (fs.existsSync(resSrc) && fs.existsSync(resDst)) {
   })(resDst);
   console.log('icônes Android installées');
 }
+
+// ---------- Plugin OCR local (ML Kit) ----------
+// Copié à chaque build : il survit à un "cap add android" qui recrée le dossier.
+const pluginSrc = path.join(__dirname, '..', 'android-plugins', 'SheetOcrPlugin.java');
+const javaDir = path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'java', 'com', 'bowling', 'analytics');
+if (fs.existsSync(pluginSrc)) {
+  fs.mkdirSync(javaDir, { recursive: true });
+  fs.copyFileSync(pluginSrc, path.join(javaDir, 'SheetOcrPlugin.java'));
+}
+
+const mainPath = path.join(javaDir, 'MainActivity.java');
+if (fs.existsSync(mainPath)) {
+  let m = fs.readFileSync(mainPath, 'utf8');
+  if (!m.includes('SheetOcrPlugin')) {
+    m = m.replace(
+      /public class MainActivity extends BridgeActivity \{\s*\}/,
+      'public class MainActivity extends BridgeActivity {\n    @Override\n    public void onCreate(android.os.Bundle savedInstanceState) {\n        registerPlugin(SheetOcrPlugin.class);\n        super.onCreate(savedInstanceState);\n    }\n}'
+    );
+    fs.writeFileSync(mainPath, m);
+    console.log('MainActivity patchée (plugin OCR)');
+  }
+}
+
+// Permission caméra (photo de la feuille de score). Le dossier android est
+// recréé par "cap add android" : on la réinjecte à chaque build.
+{
+  const manifestPath = path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
+  if (fs.existsSync(manifestPath)) {
+    let mf = fs.readFileSync(manifestPath, 'utf8');
+    if (!mf.includes('android.permission.CAMERA')) {
+      mf = mf.replace(
+        '</manifest>',
+        '    <uses-permission android:name="android.permission.CAMERA" />\n' +
+        '    <uses-feature android:name="android.hardware.camera" android:required="false" />\n' +
+        '</manifest>'
+      );
+      fs.writeFileSync(manifestPath, mf);
+      console.log('permission caméra ajoutée au manifeste');
+    }
+  }
+}
+
+// Dépendance ML Kit (modèle embarqué, fonctionne hors ligne).
+{
+  const appGradlePath = path.join(__dirname, '..', 'android', 'app', 'build.gradle');
+  let ag = fs.readFileSync(appGradlePath, 'utf8');
+  if (!ag.includes('com.google.mlkit:text-recognition')) {
+    ag = ag.replace(/dependencies\s*\{/, "dependencies {\n    implementation 'com.google.mlkit:text-recognition:16.0.0'");
+    console.log('dépendance ML Kit ajoutée');
+  }
+  // Le modèle OCR pèse lourd : on ne garde que les processeurs des téléphones.
+  if (!ag.includes('abiFilters')) {
+    ag = ag.replace(/defaultConfig\s*\{/, "defaultConfig {\n        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }");
+    console.log('ABI Android limitées aux téléphones (armeabi-v7a, arm64-v8a)');
+  }
+  fs.writeFileSync(appGradlePath, ag);
+}
+
