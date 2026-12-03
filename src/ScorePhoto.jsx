@@ -8,26 +8,14 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { parseScoreSheet, frameNotation, parseFrameCell, framesToRolls, framesTotal } from './scorephoto.js';
 import { recognizeSheet, webOcrSupported } from './ocr-web.js';
 import { openExternal } from './updater.js';
+import {
+  EMPTY_CELLS, photoFileName, photoKey, readDraft, writeDraft, removeDraft, cleanCells, migrateLegacyDraft,
+} from './sheetdraft.js';
 
 const SheetOcr = registerPlugin('SheetOcr');
 
-const PHOTO_KEY = 'bowling_sheet_photo_v2';
-const PHOTO_FILE = 'sheet-photo.jpg';
-const CELLS_KEY = 'bowling_sheet_cells_v1';
-const EMPTY_CELLS = Array(10).fill('');
-
-// Relit un brouillon de cases (même incomplet) en ignorant d'éventuelles
-// valeurs abîmées. Permet de reprendre la feuille plus tard sans la perdre.
-const loadCells = () => {
-  try {
-    const raw = localStorage.getItem(CELLS_KEY);
-    const arr = raw ? JSON.parse(raw) : null;
-    if (Array.isArray(arr) && arr.length === 10) {
-      return arr.map((v) => String(v || '').toUpperCase().replace(/[^0-9X/\-F]/g, '').slice(0, 3));
-    }
-  } catch { /* stockage indisponible */ }
-  return EMPTY_CELLS;
-};
+// Ancien nom du fichier photo global, repris une fois lors de la migration.
+const PHOTO_FILE_LEGACY = 'sheet-photo.jpg';
 
 // Retrouve le vrai type de l'image enregistrée (photo PNG ou JPEG).
 const imageMime = (base64) => {
@@ -80,6 +68,29 @@ const fileToDataUrl = (file) => new Promise((resolve, reject) => {
     img.src = String(reader.result);
   };
   reader.readAsDataURL(file);
+});
+
+// Petite vignette pour la liste « Feuilles en attente » de l'historique.
+const makeThumb = (dataUrl) => new Promise((resolve) => {
+  try {
+    const img = new Image();
+    img.onerror = () => resolve(null);
+    img.onload = () => {
+      const max = 360;
+      const largest = Math.max(img.width, img.height) || 1;
+      const scale = Math.min(1, max / largest);
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/jpeg', 0.72));
+    };
+    img.src = dataUrl;
+  } catch {
+    resolve(null);
+  }
 });
 
 // Visionneuse plein écran : zoom (boutons, pincement) et déplacement.
@@ -160,70 +171,106 @@ function ZoomViewer({ src, onClose }) {
   );
 }
 
-export default function ScorePhoto({ open, onClose, onApply, playerName, hasProgress, onPhotoChange, resetToken = 0 }) {
+export default function ScorePhoto({ open, onClose, onApply, playerName, playerId, hasProgress, resetToken = 0 }) {
+  // Migration synchrone de l'ancien brouillon global vers ce joueur, puis
+  // lecture du brouillon propre au joueur (le composant est remonté via sa clé).
+  const [initialDraft] = useState(() => {
+    migrateLegacyDraft(playerId, playerName);
+    return readDraft(playerId);
+  });
   const [photo, setPhoto] = useState(null);
   const [busy, setBusy] = useState(null); // 'photo' | 'ocr'
   const [error, setError] = useState('');
   const [ocr, setOcr] = useState({ status: 'idle' });
-  const [cells, setCells] = useState(loadCells);
+  const [cells, setCells] = useState(() => (initialDraft ? cleanCells(initialDraft.cells) : [...EMPTY_CELLS]));
+  const [thumb, setThumb] = useState(() => initialDraft?.thumb || null);
+  const [hasPhotoStored, setHasPhotoStored] = useState(() => !!initialDraft?.hasPhoto);
   const [zoom, setZoom] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const inputs = useRef([]);
   const fileInput = useRef(null);
+  const hydrated = useRef(false);
   const android = Capacitor.getPlatform() === 'android';
 
-  const notify = (has) => { try { onPhotoChange?.(has); } catch { /* ignore */ } };
-
-  // Les cases sont enregistrées à chaque frappe, même si la partie n'est pas
-  // complète : on peut fermer l'appli et revenir finir la feuille plus tard.
+  // Brouillon enregistré à chaque frappe/modification de la photo, même si la
+  // partie n'est pas complète. Chaque joueur garde sa propre feuille.
   useEffect(() => {
-    try { localStorage.setItem(CELLS_KEY, JSON.stringify(cells)); } catch { /* stockage plein */ }
-  }, [cells]);
+    if (!hydrated.current) { hydrated.current = true; return; }
+    writeDraft({ playerId, playerName, cells, hasPhoto: hasPhotoStored, thumb });
+  }, [playerId, playerName, cells, hasPhotoStored, thumb]);
 
-  const clearCells = () => {
-    setCells(EMPTY_CELLS);
-    try { localStorage.removeItem(CELLS_KEY); } catch { /* ignore */ }
+  const clearCells = () => { setCells([...EMPTY_CELLS]); };
+
+  // Retrouve la photo du joueur, ou l'ancien fichier global une seule fois.
+  const readNativePhoto = async () => {
+    try {
+      const { data } = await Filesystem.readFile({ path: photoFileName(playerId), directory: Directory.Data });
+      if (typeof data === 'string') return `data:${imageMime(data)};base64,${data}`;
+    } catch { /* fichier absent */ }
+    try {
+      const { data } = await Filesystem.readFile({ path: PHOTO_FILE_LEGACY, directory: Directory.Data });
+      if (typeof data !== 'string') return null;
+      const dataUrl = `data:${imageMime(data)};base64,${data}`;
+      try {
+        await Filesystem.writeFile({ path: photoFileName(playerId), data: dataUrl, directory: Directory.Data, recursive: true });
+        await Filesystem.deleteFile({ path: PHOTO_FILE_LEGACY, directory: Directory.Data });
+      } catch { /* on garde l'ancien fichier */ }
+      return dataUrl;
+    } catch {
+      return null;
+    }
   };
 
   useEffect(() => {
     let alive = true;
     (async () => {
+      if (!hasPhotoStored) return;
       try {
-        const stored = localStorage.getItem(PHOTO_KEY);
-        if (!stored) return;
-        if (stored.startsWith('data:')) {
-          if (alive) { setPhoto(stored); notify(true); }
-          return;
+        const stored = localStorage.getItem(photoKey(playerId));
+        let dataUrl = null;
+        if (stored && stored.startsWith('data:')) dataUrl = stored;
+        else dataUrl = await readNativePhoto();
+        if (!alive) return;
+        if (!dataUrl) { setHasPhotoStored(false); return; }
+        setPhoto(dataUrl);
+        if (!thumb) {
+          const t = await makeThumb(dataUrl);
+          if (alive && t) setThumb(t);
         }
-        const { data } = await Filesystem.readFile({ path: PHOTO_FILE, directory: Directory.Data });
-        if (alive && typeof data === 'string') { setPhoto(`data:${imageMime(data)};base64,${data}`); notify(true); }
-      } catch { /* photo absente ou illisible */ }
+      } catch {
+        if (alive) setHasPhotoStored(false);
+      }
     })();
     return () => { alive = false; };
-  }, []);
+  }, [playerId]);
 
   const storePhoto = async (dataUrl) => {
+    setHasPhotoStored(true);
+    makeThumb(dataUrl).then((t) => { if (t) setThumb(t); });
     try {
       if (Capacitor.isNativePlatform()) {
-        await Filesystem.writeFile({ path: PHOTO_FILE, data: dataUrl, directory: Directory.Data, recursive: true });
-        localStorage.setItem(PHOTO_KEY, 'file');
+        await Filesystem.writeFile({ path: photoFileName(playerId), data: dataUrl, directory: Directory.Data, recursive: true });
+        localStorage.setItem(photoKey(playerId), 'file');
       } else {
-        localStorage.setItem(PHOTO_KEY, dataUrl);
+        localStorage.setItem(photoKey(playerId), dataUrl);
       }
     } catch {
-      try { localStorage.setItem(PHOTO_KEY, dataUrl); } catch { /* stockage plein */ }
+      try { localStorage.setItem(photoKey(playerId), dataUrl); } catch { /* stockage plein */ }
     }
   };
 
   const clearPhoto = async () => {
     setPhoto(null);
+    setHasPhotoStored(false);
+    setThumb(null);
     clearCells();
     setOcr({ status: 'idle' });
     setConfirmReplace(false);
     setError('');
-    notify(false);
-    try { localStorage.removeItem(PHOTO_KEY); } catch { /* ignore */ }
-    try { await Filesystem.deleteFile({ path: PHOTO_FILE, directory: Directory.Data }); } catch { /* absent */ }
+    removeDraft(playerId);
+    try { localStorage.removeItem(photoKey(playerId)); } catch { /* ignore */ }
+    try { await Filesystem.deleteFile({ path: photoFileName(playerId), directory: Directory.Data }); } catch { /* absent */ }
+    try { await Filesystem.deleteFile({ path: PHOTO_FILE_LEGACY, directory: Directory.Data }); } catch { /* absent */ }
   };
 
   // Nouvelle partie : la feuille précédente ne s'applique plus.
@@ -244,10 +291,10 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
     try {
       const dataUrl = await fileToDataUrl(file);
       setPhoto(dataUrl);
+      setThumb(null);
       clearCells();
       setOcr({ status: 'idle' });
       await storePhoto(dataUrl);
-      notify(true);
     } catch (err) {
       setError(`Photo impossible : ${String((err && err.message) || err)}`);
     } finally {
@@ -289,10 +336,10 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
       });
       if (!shot.dataUrl) throw new Error('image vide');
       setPhoto(shot.dataUrl);
+      setThumb(null);
       clearCells();
       setOcr({ status: 'idle' });
       await storePhoto(shot.dataUrl);
-      notify(true);
     } catch (e) {
       const msg = String((e && e.message) || e);
       if (!/cancel/i.test(msg)) setError(`Photo impossible : ${msg}`);
@@ -571,11 +618,13 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                     </div>
                   )}
                 </div>
+              </>
+            )}
 
-                <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3">
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <div>
-                      <p className="text-sm font-bold text-white">Scores de la partie</p>
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div>
+                  <p className="text-sm font-bold text-white">Scores de la partie</p>
                       <p className="text-xs text-slate-400">Modifie chaque case d'après la photo. Exemples : X, 7/, 9-, X81. Brouillon enregistré automatiquement.</p>
                     </div>
                     {total !== null && (
@@ -644,8 +693,6 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                 <p className="text-[11px] text-slate-500">
                   La photo et les cases en cours sont enregistrées automatiquement, même si la partie n'est pas terminée. Tu peux fermer et revenir les modifier plus tard. Rien n'est écrasé sans ton accord.
                 </p>
-              </>
-            )}
 
             {error && (
               <div className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/50 rounded-xl p-3 text-xs text-rose-200">

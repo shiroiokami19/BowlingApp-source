@@ -6,6 +6,8 @@ import {
 } from 'lucide-react';
 import SettingsPanel from './Settings.jsx';
 import ScorePhoto from './ScorePhoto.jsx';
+import { listDrafts, removeDraft, markDraftApplied, photoFileName } from './sheetdraft.js';
+import { Filesystem, Directory } from '@capacitor/filesystem';
 import { useSettings } from './settings.js';
 import { useUpdater, openExternal } from './updater.js';
 
@@ -371,6 +373,18 @@ const loadHistory = () => {
 const EMPTY_ROLLS = [];
 const EMPTY_PLAYER = { id: 'p1', name: 'Joueur', ball: 'Ma boule', rolls: EMPTY_ROLLS };
 
+// Date courte d'une feuille en attente (dernière modification).
+const formatDraftDate = (ts) => {
+  if (!ts) return '';
+  try {
+    return new Date(ts).toLocaleString('fr-FR', {
+      day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+};
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('play'); // 'play' | 'stats' | 'history'
   const [players, setPlayers] = useState(loadPlayers);
@@ -387,7 +401,8 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
   const [photoOpen, setPhotoOpen] = useState(false);
-  const [hasSheetPhoto, setHasSheetPhoto] = useState(false);
+  const [draftTick, setDraftTick] = useState(0);
+  const [draftToDelete, setDraftToDelete] = useState(null);
   const [confirmNewGame, setConfirmNewGame] = useState(false);
   const [photoReset, setPhotoReset] = useState(0);
   const [welcome, setWelcome] = useState(
@@ -472,6 +487,11 @@ export default function App() {
   const activePlayer = players[currentPlayerIdx] || players[0] || EMPTY_PLAYER;
   const gameState = useMemo(() => getGameState(activePlayer.rolls), [activePlayer.rolls]);
   const frames = useMemo(() => calculateFrames(activePlayer.rolls), [activePlayer.rolls]);
+
+  // Feuilles en attente (photo + cases partielles), une par joueur.
+  const pendingDrafts = useMemo(() => listDrafts(), [draftTick, activeTab, photoReset]);
+  const activeDraft = pendingDrafts.find((d) => d.playerId === activePlayer.id);
+  const hasSheetPhoto = !!activeDraft?.hasPhoto;
 
   // Quilles sélectionnées = celles qui RESTENT debout après le lancer (et non celles qui tombent).
   const [customStanding, setCustomStanding] = useState([]);
@@ -589,6 +609,7 @@ export default function App() {
       idx === currentPlayerIdx ? { ...p, rolls: [], savedId: null } : p
     ));
     setPhotoReset((n) => n + 1);
+    setDraftTick((n) => n + 1);
   };
 
   // Nouvelle partie demandée alors que la partie en cours n'est pas terminée
@@ -607,6 +628,7 @@ export default function App() {
     setCustomStanding([]);
     // La photo et les cases de la feuille précédente ne concernent plus cette partie.
     setPhotoReset((n) => n + 1);
+    setDraftTick((n) => n + 1);
     showToast('Nouvelle partie prête');
   };
 
@@ -659,10 +681,40 @@ export default function App() {
     setPlayers((ps) => ps.map((p) => (p.id === pid ? { ...p, rolls, savedId: entry ? entry.id : null } : p)));
     setCustomStanding([]);
     setPhotoOpen(false);
+    // Partie validée : la feuille n'est plus « en attente », mais la photo et
+    // les cases restent consultables si on rouvre la feuille.
+    if (finished) markDraftApplied(pid);
+    setDraftTick((n) => n + 1);
     showToast(
       entry ? `Photo appliquée : ${entry.total} pts` : 'Photo appliquée à la partie',
       () => restore(snap)
     );
+  };
+
+  // Reprend une feuille en attente depuis l'historique : on sélectionne le
+  // joueur concerné puis on rouvre sa feuille (photo + cases).
+  const resumeDraft = (draft) => {
+    const idx = players.findIndex((p) => p.id === draft.playerId);
+    if (idx < 0) {
+      showToast("Ce joueur n'existe plus");
+      return;
+    }
+    setConfirmNewGame(false);
+    setDraftToDelete(null);
+    setCurrentPlayerIdx(idx);
+    setActiveTab('play');
+    setPhotoOpen(true);
+  };
+
+  const deleteDraft = async (draft) => {
+    removeDraft(draft.playerId);
+    if (draft.playerId === activePlayer.id) setPhotoReset((n) => n + 1);
+    try {
+      await Filesystem.deleteFile({ path: photoFileName(draft.playerId), directory: Directory.Data });
+    } catch { /* web ou fichier déjà absent */ }
+    setDraftToDelete(null);
+    setDraftTick((n) => n + 1);
+    showToast('Feuille en attente supprimée');
   };
 
   const addPlayer = (e) => {
@@ -1700,6 +1752,65 @@ export default function App() {
 
         {/* TAB 3: HISTORY */}
         {activeTab === 'history' && (
+          <div className="space-y-5">
+            {pendingDrafts.length > 0 && (
+              <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <CameraIcon className="w-5 h-5 text-amber-500" />
+                  Feuilles en attente ({pendingDrafts.length})
+                </h2>
+                <p className="text-xs text-slate-400 mt-1 mb-4">
+                  Parties avec une photo ou des cases déjà saisies, pas encore validées. Reprends la saisie quand tu veux.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {pendingDrafts.map((d) => (
+                    <div key={d.playerId} className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex gap-3">
+                      {d.thumb ? (
+                        <img src={d.thumb} alt="" className="w-20 h-20 shrink-0 object-cover rounded-lg border border-slate-800" />
+                      ) : (
+                        <div className="w-20 h-20 shrink-0 rounded-lg border border-dashed border-slate-700 flex items-center justify-center text-slate-600">
+                          <CameraIcon className="w-6 h-6" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-bold text-white truncate">{d.playerName || 'Joueur'}</div>
+                            <div className="text-xs text-slate-400 mt-0.5">
+                              {d.total !== null ? `${d.total} pts` : `${d.filled}/10 cases`}
+                              {d.hasPhoto ? ' · photo' : ''}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">{formatDraftDate(d.updatedAt)}</div>
+                          </div>
+                          <button
+                            onClick={() => setDraftToDelete(draftToDelete === d.playerId ? null : d.playerId)}
+                            className="text-slate-500 hover:text-rose-400 p-1"
+                            title="Supprimer cette feuille"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                        {draftToDelete === d.playerId ? (
+                          <div className="flex gap-2 mt-2">
+                            <button onClick={() => deleteDraft(d)} className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">
+                              Supprimer
+                            </button>
+                            <button onClick={() => setDraftToDelete(null)} className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs">
+                              Annuler
+                            </button>
+                          </div>
+                        ) : (
+                          <button onClick={() => resumeDraft(d)} className="mt-2 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold">
+                            Reprendre
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <h2 className="text-lg font-bold text-white">Historique des Parties Enregistrées</h2>
@@ -1768,16 +1879,18 @@ export default function App() {
               </div>
             )}
           </div>
+          </div>
         )}
       </main>
 
       <ScorePhoto
+        key={activePlayer.id}
         open={photoOpen}
-        onClose={() => setPhotoOpen(false)}
+        onClose={() => { setPhotoOpen(false); setDraftTick((n) => n + 1); }}
         onApply={applyParsedGame}
         playerName={activePlayer.name}
+        playerId={activePlayer.id}
         hasProgress={activePlayer.rolls.length > 0}
-        onPhotoChange={setHasSheetPhoto}
         resetToken={photoReset}
       />
     </div>
