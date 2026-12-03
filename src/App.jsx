@@ -388,6 +388,7 @@ export default function App() {
   const toastTimer = useRef(null);
   const [photoOpen, setPhotoOpen] = useState(false);
   const [hasSheetPhoto, setHasSheetPhoto] = useState(false);
+  const [confirmNewGame, setConfirmNewGame] = useState(false);
   const [photoReset, setPhotoReset] = useState(0);
   const [welcome, setWelcome] = useState(
     () => !readLocal('bowling_onboarded') && !readLocal('bowling_active_players') && !readLocal('bowling_history')
@@ -588,6 +589,25 @@ export default function App() {
       idx === currentPlayerIdx ? { ...p, rolls: [], savedId: null } : p
     ));
     setPhotoReset((n) => n + 1);
+  };
+
+  // Nouvelle partie demandée alors que la partie en cours n'est pas terminée
+  // (lancers partiels, photo/brouillon de feuille…). On demande confirmation
+  // pour ne pas effacer une saisie par erreur.
+  const requestNewGame = () => {
+    if (activePlayer.rolls.length === 0 && !hasSheetPhoto) return;
+    setConfirmNewGame(true);
+  };
+
+  const beginBlankGame = () => {
+    setConfirmNewGame(false);
+    setPlayers(players.map((p, idx) =>
+      idx === currentPlayerIdx ? { ...p, rolls: [], savedId: null } : p
+    ));
+    setCustomStanding([]);
+    // La photo et les cases de la feuille précédente ne concernent plus cette partie.
+    setPhotoReset((n) => n + 1);
+    showToast('Nouvelle partie prête');
   };
 
   // Cas rare : partie terminée mais pas encore enregistrée (ancienne version)
@@ -1045,7 +1065,7 @@ export default function App() {
                         ? 'bg-amber-500/15 border-amber-500 text-amber-300'
                         : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
                     }`}
-                    onClick={() => setCurrentPlayerIdx(idx)}
+                    onClick={() => { setConfirmNewGame(false); setCurrentPlayerIdx(idx); }}
                   >
                     <div>
                       <div className="text-sm font-bold">{p.name}</div>
@@ -1203,22 +1223,52 @@ export default function App() {
                   </button>
                 </div>
 
-                {gameState.complete && (activePlayer.savedId ? (
+                {gameState.complete ? (
+                  activePlayer.savedId ? (
+                    <button
+                      onClick={startNewGame}
+                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm shadow-lg transition"
+                    >
+                      <RotateCcw className="w-4 h-4" /> Nouvelle partie
+                    </button>
+                  ) : (
+                    <button
+                      onClick={saveGameToHistory}
+                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/20 transition"
+                    >
+                      <Save className="w-4 h-4" /> Enregistrer la partie dans les stats
+                    </button>
+                  )
+                ) : (activePlayer.rolls.length > 0 || hasSheetPhoto) && (
                   <button
-                    onClick={startNewGame}
+                    onClick={requestNewGame}
                     className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm shadow-lg transition"
                   >
                     <RotateCcw className="w-4 h-4" /> Nouvelle partie
                   </button>
-                ) : (
-                  <button
-                    onClick={saveGameToHistory}
-                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/20 transition"
-                  >
-                    <Save className="w-4 h-4" /> Enregistrer la partie dans les stats
-                  </button>
-                ))}
+                )}
               </div>
+
+              {confirmNewGame && (
+                <div className="mt-3 bg-amber-500/10 border border-amber-500/60 rounded-xl p-3 text-sm">
+                  <p className="text-amber-200 font-medium">
+                    Démarrer une nouvelle partie ?
+                    {activePlayer.rolls.length > 0
+                      ? (hasSheetPhoto
+                        ? ' Les lancers en cours, la photo et le brouillon de la feuille seront effacés.'
+                        : ' Les lancers en cours seront effacés.')
+                      : ' La photo et le brouillon de la feuille seront effacés.'}
+                  </p>
+                  <div className="flex gap-2 mt-2">
+                    <button onClick={beginBlankGame} className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm">
+                      Oui, nouvelle partie
+                    </button>
+                    <button onClick={() => setConfirmNewGame(false)} className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-sm">
+                      Annuler
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Interactive Input Area: Pin Deck + Dynamic Keypad */}
