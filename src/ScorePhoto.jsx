@@ -357,6 +357,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
     setOcr((o) => ({ ...o, selected: candidate.index }));
     setConfirmReplace(false);
     if (!candidate.frames) setError("Cette ligne n'a pas pu être lue. Corrige les cases à la main d'après la photo.");
+    else setError('');
   };
 
   // L'utilisateur choisit explicitement d'appliquer la ligne lue à la grille.
