@@ -6,8 +6,7 @@ import {
 } from 'lucide-react';
 import SettingsPanel from './Settings.jsx';
 import ScorePhoto from './ScorePhoto.jsx';
-import { listDrafts, removeDraft, markDraftApplied, photoFileName } from './sheetdraft.js';
-import { Filesystem, Directory } from '@capacitor/filesystem';
+import { listDrafts, markDraftApplied, readDraft, archiveActiveDraft, restorePendingDraft, removePendingDraft } from './sheetdraft.js';
 import { useSettings } from './settings.js';
 import { useUpdater, openExternal } from './updater.js';
 
@@ -404,6 +403,7 @@ export default function App() {
   const [photoOpen, setPhotoOpen] = useState(false);
   const [draftTick, setDraftTick] = useState(0);
   const [draftToDelete, setDraftToDelete] = useState(null);
+  const [sheetReload, setSheetReload] = useState(0);
   const [confirmNewGame, setConfirmNewGame] = useState(false);
   const [photoReset, setPhotoReset] = useState(0);
   const [welcome, setWelcome] = useState(
@@ -491,7 +491,7 @@ export default function App() {
 
   // Feuilles en attente (photo + cases partielles), une par joueur.
   const pendingDrafts = useMemo(() => listDrafts(), [draftTick, activeTab, photoReset]);
-  const activeDraft = pendingDrafts.find((d) => d.playerId === activePlayer.id);
+  const activeDraft = pendingDrafts.find((d) => !d.archived && d.playerId === activePlayer.id);
   const hasSheetPhoto = !!activeDraft?.hasPhoto;
 
   // Quilles sélectionnées = celles qui RESTENT debout après le lancer (et non celles qui tombent).
@@ -604,13 +604,24 @@ export default function App() {
     showToast('Partie effacée', () => restore(snap));
   };
 
+  // Met la feuille active de côté avant une nouvelle partie : elle reste dans
+  // la file d'attente au lieu d'être effacée. Si la copie échoue, on garde la
+  // feuille active pour ne rien perdre.
+  const detachCurrentSheet = async () => {
+    const res = await archiveActiveDraft(activePlayer.id, activePlayer.name);
+    if (res.ok) setPhotoReset((n) => n + 1);
+    else showToast('Feuille conservée dans les feuilles en attente');
+    setDraftTick((n) => n + 1);
+    return res.ok;
+  };
+
   // Partie terminée (déjà enregistrée) : on repart sur une feuille vierge
-  const startNewGame = () => {
+  const startNewGame = async () => {
+    await detachCurrentSheet();
     setPlayers(players.map((p, idx) =>
       idx === currentPlayerIdx ? { ...p, rolls: [], savedId: null } : p
     ));
-    setPhotoReset((n) => n + 1);
-    setDraftTick((n) => n + 1);
+    setCustomStanding([]);
   };
 
   // Nouvelle partie demandée alors que la partie en cours n'est pas terminée
@@ -621,14 +632,13 @@ export default function App() {
     setConfirmNewGame(true);
   };
 
-  const beginBlankGame = () => {
+  const beginBlankGame = async () => {
     setConfirmNewGame(false);
+    await detachCurrentSheet();
     setPlayers(players.map((p, idx) =>
       idx === currentPlayerIdx ? { ...p, rolls: [], savedId: null } : p
     ));
     setCustomStanding([]);
-    // La photo et les cases de la feuille précédente ne concernent plus cette partie.
-    setPhotoReset((n) => n + 1);
     setDraftTick((n) => n + 1);
     showToast('Nouvelle partie prête');
   };
@@ -693,8 +703,9 @@ export default function App() {
   };
 
   // Reprend une feuille en attente depuis l'historique : on sélectionne le
-  // joueur concerné puis on rouvre sa feuille (photo + cases).
-  const resumeDraft = (draft) => {
+  // joueur concerné puis on rouvre sa feuille (photo + cases). Une feuille
+  // archivée est d'abord remise dans le brouillon actif du joueur.
+  const resumeDraft = async (draft) => {
     const idx = players.findIndex((p) => p.id === draft.playerId);
     if (idx < 0) {
       showToast("Ce joueur n'existe plus");
@@ -702,17 +713,23 @@ export default function App() {
     }
     setConfirmNewGame(false);
     setDraftToDelete(null);
+    if (draft.archived) {
+      const ok = await restorePendingDraft(draft);
+      if (!ok) {
+        showToast('Impossible de reprendre cette feuille');
+        return;
+      }
+    }
     setCurrentPlayerIdx(idx);
     setActiveTab('play');
+    setSheetReload((n) => n + 1);
+    setDraftTick((n) => n + 1);
     setPhotoOpen(true);
   };
 
   const deleteDraft = async (draft) => {
-    removeDraft(draft.playerId);
-    if (draft.playerId === activePlayer.id) setPhotoReset((n) => n + 1);
-    try {
-      await Filesystem.deleteFile({ path: photoFileName(draft.playerId), directory: Directory.Data });
-    } catch { /* web ou fichier déjà absent */ }
+    await removePendingDraft(draft);
+    if (!draft.archived && draft.playerId === activePlayer.id) setPhotoReset((n) => n + 1);
     setDraftToDelete(null);
     setDraftTick((n) => n + 1);
     showToast('Feuille en attente supprimée');
@@ -1306,11 +1323,9 @@ export default function App() {
                 <div className="mt-3 bg-amber-500/10 border border-amber-500/60 rounded-xl p-3 text-sm">
                   <p className="text-amber-200 font-medium">
                     Démarrer une nouvelle partie ?
-                    {activePlayer.rolls.length > 0
-                      ? (hasSheetPhoto
-                        ? ' Les lancers en cours, la photo et le brouillon de la feuille seront effacés.'
-                        : ' Les lancers en cours seront effacés.')
-                      : ' La photo et le brouillon de la feuille seront effacés.'}
+                    {hasSheetPhoto
+                      ? ' Les lancers en cours seront effacés. La feuille avec photo sera conservée dans les feuilles en attente.'
+                      : ' Les lancers en cours seront effacés.'}
                   </p>
                   <div className="flex gap-2 mt-2">
                     <button onClick={beginBlankGame} className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm">
@@ -1795,7 +1810,7 @@ export default function App() {
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   {pendingDrafts.map((d) => (
-                    <div key={d.playerId} className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex gap-3">
+                    <div key={d.id} className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex gap-3">
                       {d.thumb ? (
                         <img src={d.thumb} alt="" className="w-20 h-20 shrink-0 object-cover rounded-lg border border-slate-800" />
                       ) : (
@@ -1814,14 +1829,14 @@ export default function App() {
                             <div className="text-[11px] text-slate-500 mt-0.5">{formatDraftDate(d.updatedAt)}</div>
                           </div>
                           <button
-                            onClick={() => setDraftToDelete(draftToDelete === d.playerId ? null : d.playerId)}
+                            onClick={() => setDraftToDelete(draftToDelete === d.id ? null : d.id)}
                             className="text-slate-500 hover:text-rose-400 p-1"
                             title="Supprimer cette feuille"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
-                        {draftToDelete === d.playerId ? (
+                        {draftToDelete === d.id ? (
                           <div className="flex gap-2 mt-2">
                             <button onClick={() => deleteDraft(d)} className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">
                               Supprimer
@@ -1929,7 +1944,7 @@ export default function App() {
       </main>
 
       <ScorePhoto
-        key={activePlayer.id}
+        key={`${activePlayer.id}:${sheetReload}`}
         open={photoOpen}
         onClose={() => { setPhotoOpen(false); setDraftTick((n) => n + 1); }}
         onApply={applyParsedGame}
