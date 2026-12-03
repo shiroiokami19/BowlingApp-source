@@ -398,6 +398,7 @@ export default function App() {
   const [statsMode, setStatsMode] = useState('ALL'); // ALL | training | competition
   const [statsPeriod, setStatsPeriod] = useState('ALL'); // ALL | 3d | 7d | 1m | 3m | 1y
   const [historyMode, setHistoryMode] = useState('ALL');
+  const [historyView, setHistoryView] = useState('games');
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
   const [photoOpen, setPhotoOpen] = useState(false);
@@ -971,7 +972,7 @@ export default function App() {
               Statistiques
             </button>
             <button
-              onClick={() => setActiveTab('history')}
+              onClick={() => { setActiveTab('history'); setHistoryView('games'); }}
               className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
                 activeTab === 'history'
                   ? 'bg-amber-500 text-slate-950 shadow'
@@ -1753,11 +1754,41 @@ export default function App() {
         {/* TAB 3: HISTORY */}
         {activeTab === 'history' && (
           <div className="space-y-5">
-            {pendingDrafts.length > 0 && (
+            <div className="flex flex-wrap gap-2 bg-slate-900 border border-slate-800 rounded-2xl p-2">
+              <button
+                onClick={() => setHistoryView('games')}
+                className={`flex-1 min-w-[140px] px-3 py-2 rounded-xl text-sm font-bold transition ${
+                  historyView === 'games' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Parties enregistrées ({history.length})
+              </button>
+              <button
+                onClick={() => setHistoryView('pending')}
+                className={`flex-1 min-w-[140px] px-3 py-2 rounded-xl text-sm font-bold transition ${
+                  historyView === 'pending' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Feuilles en attente ({pendingDrafts.length})
+              </button>
+            </div>
+
+            {historyView === 'pending' && (
+              pendingDrafts.length === 0 ? (
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                    <CameraIcon className="w-5 h-5 text-amber-500" />
+                    Feuilles en attente
+                  </h2>
+                  <p className="text-sm text-slate-400 mt-2">
+                    Aucune feuille en attente. Prends une photo de ta feuille depuis l'onglet Piste & Score : elle sera conservée ici, même sans score saisi.
+                  </p>
+                </div>
+              ) : (
               <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5">
                 <h2 className="text-lg font-bold text-white flex items-center gap-2">
                   <CameraIcon className="w-5 h-5 text-amber-500" />
-                  Feuilles en attente ({pendingDrafts.length})
+                  Feuilles en attente
                 </h2>
                 <p className="text-xs text-slate-400 mt-1 mb-4">
                   Parties avec une photo ou des cases déjà saisies, pas encore validées. Reprends la saisie quand tu veux.
@@ -1809,9 +1840,21 @@ export default function App() {
                   ))}
                 </div>
               </div>
+              )
             )}
 
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+            {historyView === 'games' && (
+              <>
+                {pendingDrafts.length > 0 && (
+                  <button
+                    onClick={() => setHistoryView('pending')}
+                    className="w-full flex items-center justify-center gap-2 bg-amber-500/10 border border-amber-500/60 rounded-2xl px-4 py-3 text-sm font-bold text-amber-200 hover:bg-amber-500/20 transition"
+                  >
+                    <CameraIcon className="w-4 h-4" />
+                    {pendingDrafts.length} feuille{pendingDrafts.length > 1 ? 's' : ''} en attente — voir
+                  </button>
+                )}
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <h2 className="text-lg font-bold text-white">Historique des Parties Enregistrées</h2>
               <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800">
@@ -1878,7 +1921,9 @@ export default function App() {
                 })}
               </div>
             )}
-          </div>
+                </div>
+              </>
+            )}
           </div>
         )}
       </main>
