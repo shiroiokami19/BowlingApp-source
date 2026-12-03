@@ -330,15 +330,15 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
       }
       const parsed = parseScoreSheet(detections);
       setOcr({ status: 'done', native, ...parsed, selected: parsed.best ? parsed.best.index : null });
-      // En cas d'échec, on garde les cases déjà saisies : l'utilisateur pourra
-      // les corriger au lieu de perdre son brouillon.
-      if (parsed.best) setCells(parsed.best.notation);
+      // La lecture ne remplit plus la grille toute seule : elle propose une
+      // ligne, et l'utilisateur décide de l'utiliser ou de saisir à la main.
+      // Les cases déjà saisies restent donc intactes après un OCR.
       if (!parsed.lines.length) {
         setError("Aucun texte détecté. Cadre toute la feuille et évite les reflets, ou saisis les cases à la main.");
       } else if (!parsed.best) {
         setError("Le texte est détecté mais aucune partie complète n'a été reconnue. Choisis une autre ligne ou corrige les cases à la main.");
       } else if (parsed.target !== null && parsed.best.total !== null && !parsed.best.matchesTotal) {
-        setError(`La ligne lue donne ${parsed.best.total} points alors que le total de la feuille indique ${parsed.target}. Vérifie les cases avant de valider.`);
+        setError(`La ligne lue donne ${parsed.best.total} points alors que le total de la feuille indique ${parsed.target}. Vérifie la ligne avant de l'utiliser.`);
       }
     } catch (e) {
       setOcr({ status: 'error', native });
@@ -355,9 +355,20 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
 
   const selectLine = (candidate) => {
     setOcr((o) => ({ ...o, selected: candidate.index }));
-    setCells(candidate.frames ? candidate.notation : EMPTY_CELLS);
     setConfirmReplace(false);
     if (!candidate.frames) setError("Cette ligne n'a pas pu être lue. Corrige les cases à la main d'après la photo.");
+  };
+
+  // L'utilisateur choisit explicitement d'appliquer la ligne lue à la grille.
+  const selectedCandidate = ocr.selected !== null && ocr.selected !== undefined
+    ? (ocr.candidates || []).find((c) => c.index === ocr.selected)
+    : null;
+
+  const useSelectedLine = () => {
+    if (!selectedCandidate || !selectedCandidate.frames) return;
+    setCells(selectedCandidate.notation);
+    setConfirmReplace(false);
+    setError('');
   };
 
   const setCell = (index, value) => {
@@ -518,7 +529,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                   {ocr.status === 'done' && ocr.candidates && ocr.candidates.length > 0 && (
                     <div className="mt-3">
                       <p className="text-xs text-slate-400 mb-1.5">
-                        {ocr.candidates.length} ligne{ocr.candidates.length > 1 ? 's' : ''} détectée{ocr.candidates.length > 1 ? 's' : ''} — touche la ligne du joueur si la lecture ne correspond pas :
+                        {ocr.candidates.length} ligne{ocr.candidates.length > 1 ? 's' : ''} détectée{ocr.candidates.length > 1 ? 's' : ''} — touche la ligne du joueur qui correspond à la photo :
                       </p>
                       <div className="max-h-28 overflow-y-auto space-y-1 pr-1">
                         {ocr.candidates.slice(0, 15).map((c) => (
@@ -540,6 +551,22 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                           </button>
                         ))}
                       </div>
+                      {selectedCandidate && selectedCandidate.frames ? (
+                        <button
+                          onClick={useSelectedLine}
+                          className="mt-2 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs transition"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Utiliser cette ligne pour remplir les cases
+                        </button>
+                      ) : (
+                        <p className="text-[11px] text-slate-500 mt-2">
+                          Aucune ligne complète à proposer : saisis les cases à la main d'après la photo.
+                        </p>
+                      )}
+                      <p className="text-[11px] text-slate-500 mt-1.5">
+                        La lecture ne remplit plus les cases automatiquement : rien ne change tant que tu n'utilises pas une ligne.
+                      </p>
                     </div>
                   )}
                 </div>
@@ -614,7 +641,7 @@ export default function ScorePhoto({ open, onClose, onApply, playerName, hasProg
                 </button>
 
                 <p className="text-[11px] text-slate-500">
-                  La photo et les cases en cours sont enregistrées automatiquement, même si la partie n'est pas terminée. Tu peux fermer et revenir les modifier plus tard. Rien n'est écrasé avant que tu valides.
+                  La photo et les cases en cours sont enregistrées automatiquement, même si la partie n'est pas terminée. Tu peux fermer et revenir les modifier plus tard. Rien n'est écrasé sans ton accord.
                 </p>
               </>
             )}

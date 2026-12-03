@@ -220,8 +220,14 @@ export function frameNotation(balls, frameNo) {
 }
 
 // Lit une case saisie à la main : « X », « 7/ », « 81 », « 9- », « X81 »…
+// On garde le tiret en tête (« -2 » = 0 puis 2), contrairement à la lecture
+// d'une ligne OCR où le début de la partie doit être recherché.
 export function parseFrameCell(text, frameNo) {
-  const chars = onlyMarks(text).slice(0, 3);
+  const mapped = [...String(text || '').toUpperCase()]
+    .map(normalizeChar)
+    .join('')
+    .replace(/[^0-9X/\-F]/g, '');
+  const chars = mapped.slice(0, 3);
   const opts = frameOptions(chars, 0, frameNo);
   if (!opts.length) return null;
   const complete = opts.find((o) => o.next === chars.length) || opts[0];
