@@ -7,6 +7,44 @@ const FILE = 'bowling-data.json';
 const DESC = 'Bowling Analytics - synchronisation (ne pas supprimer)';
 const DEFAULT_META = { token: '', gistId: '', playersAt: 0, deleted: {}, revived: {}, lastSyncAt: 0 };
 const MIN_AUTO_INTERVAL = 30 * 1000;
+const CODE_PREFIX = 'BA1.';
+
+// Le « code de liaison » remplace le jeton sur les autres appareils. Il contient
+// le jeton et l'identifiant du Gist, encodés : il est donc secret, comme un mot
+// de passe. Chaque groupe d'appareils possède le sien.
+const b64url = (text) => {
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+
+const unb64url = (text) => {
+  const b = text.replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(b + '='.repeat((4 - (b.length % 4)) % 4));
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+};
+
+export function makeLinkCode(token, gistId) {
+  const t = String(token || '').trim();
+  if (!t) return '';
+  return CODE_PREFIX + b64url(JSON.stringify({ t, g: String(gistId || '') }));
+}
+
+export function parseLinkCode(raw) {
+  const s = String(raw || '').trim().replace(/\s+/g, '');
+  const m = /^BA1\.([A-Za-z0-9_-]+)$/.exec(s);
+  if (!m) return null;
+  try {
+    const obj = JSON.parse(unb64url(m[1]));
+    const token = typeof obj.t === 'string' ? obj.t.trim() : '';
+    const gistId = typeof obj.g === 'string' ? obj.g.trim() : '';
+    if (!token) return null;
+    return { token, gistId };
+  } catch {
+    return null;
+  }
+}
 
 function loadMeta() {
   try { return { ...DEFAULT_META, ...JSON.parse(localStorage.getItem(META_KEY) || '{}') }; }
@@ -107,7 +145,7 @@ export function mergeDocs(local, remote) {
     if (g && g.id && !deleted[g.id] && !map.has(g.id)) map.set(g.id, g);
   });
   const history = [...map.values()].sort((a, b) => idNum(b.id) - idNum(a.id));
-  const useRemote = r.playersAt > l.playersAt && r.players.length > 0;
+  const useRemote = r.players.length > 0 && r.playersAt >= l.playersAt;
   return {
     v: 1,
     playersAt: Math.max(l.playersAt, r.playersAt),
@@ -286,6 +324,30 @@ export function useSync({ players, setPlayers, history, setHistory, inProgress =
     return ok;
   }, [syncNow]);
 
+  // Rejoint un groupe à partir de son code de liaison (jeton + Gist inclus).
+  const enableCode = useCallback(async (code) => {
+    const parsed = parseLinkCode(code);
+    if (!parsed) return false;
+    metaRef.current = { ...metaRef.current, token: parsed.token, gistId: parsed.gistId };
+    setConfigured(true);
+    const ok = await syncNow(true);
+    if (!ok) {
+      metaRef.current = { ...metaRef.current, token: '', gistId: '' };
+      saveMeta(metaRef.current);
+      setConfigured(false);
+    }
+    return ok;
+  }, [syncNow]);
+
+  // Code à coller sur les autres appareils du même groupe.
+  const getLinkCode = useCallback(async () => {
+    const meta = metaRef.current;
+    if (!meta.token) return '';
+    if (!meta.gistId) await syncNow(true);
+    if (!meta.gistId) return '';
+    return makeLinkCode(meta.token, meta.gistId);
+  }, [syncNow]);
+
   const disable = useCallback(() => {
     metaRef.current = { ...metaRef.current, token: '', gistId: '' };
     saveMeta(metaRef.current);
@@ -293,5 +355,5 @@ export function useSync({ players, setPlayers, history, setHistory, inProgress =
     setStatus({ state: 'off', lastSyncAt: metaRef.current.lastSyncAt, message: '' });
   }, []);
 
-  return { configured, status, enable, disable, syncNow };
+  return { configured, status, enable, enableCode, getLinkCode, disable, syncNow };
 }

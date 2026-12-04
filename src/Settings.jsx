@@ -1,9 +1,10 @@
 import React from 'react';
-import { Palette, Type, RefreshCw, RotateCcw, Check, Download, Upload, Save, Trash2, FolderOpen, FolderDown, Share2, Database, Cloud, CloudOff, KeyRound, ExternalLink, Loader2, ShieldCheck } from 'lucide-react';
+import { Palette, Type, RefreshCw, RotateCcw, Check, Download, Upload, Save, Trash2, FolderOpen, FolderDown, Share2, Database, Cloud, CloudOff, KeyRound, ExternalLink, Loader2, ShieldCheck, Copy, Link2 } from 'lucide-react';
 import { THEMES, ACCENTS, FONT_SIZES, FONTS } from './settings.js';
 import { APP_VERSION, APP_BUILD, formatBuild, openExternal } from './updater.js';
 import { exportBackup, parseBackup, mergeBackup, lastBackup } from './backup.js';
 import { listAutoBackups, readAutoBackup } from './autobackup.js';
+import { parseLinkCode } from './sync.js';
 
 const PLATFORMS = { desktop: 'PC (Windows)', android: 'Android', web: 'Navigateur' };
 
@@ -154,6 +155,9 @@ const syncStateText = (s) => {
 
 function SyncSection({ sync }) {
   const [token, setToken] = React.useState('');
+  const [codeInput, setCodeInput] = React.useState('');
+  const [code, setCode] = React.useState('');
+  const [copied, setCopied] = React.useState(false);
   const [msg, setMsg] = React.useState('');
   const [busy, setBusy] = React.useState(false);
 
@@ -168,6 +172,47 @@ function SyncSection({ sync }) {
     if (ok) setToken('');
   };
 
+  const useCode = async (e) => {
+    e.preventDefault();
+    if (!parseLinkCode(codeInput)) {
+      setMsg("Ce code de liaison n'est pas valide. Vérifie qu'il a été copié en entier.");
+      return;
+    }
+    setBusy(true);
+    setMsg('Connexion au groupe…');
+    const ok = await sync.enableCode(codeInput);
+    setBusy(false);
+    setMsg(ok ? 'Synchronisation activée avec ce code.' : 'Connexion impossible. Vérifie le code et la connexion Internet.');
+    if (ok) setCodeInput('');
+  };
+
+  const makeCode = async () => {
+    setBusy(true);
+    setMsg('');
+    const c = await sync.getLinkCode();
+    setBusy(false);
+    if (!c) {
+      setMsg('Impossible de créer le code. Vérifie la connexion Internet.');
+      return;
+    }
+    setCode(c);
+  };
+
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+    } catch {
+      const el = document.getElementById('bowling-link-code');
+      if (el) {
+        el.focus();
+        el.select();
+        try { document.execCommand('copy'); setCopied(true); } catch { /* copie manuelle possible */ }
+      }
+    }
+    setTimeout(() => setCopied(false), 2500);
+  };
+
   const doSync = async () => {
     setBusy(true);
     const ok = await sync.syncNow(true);
@@ -178,6 +223,7 @@ function SyncSection({ sync }) {
   const disable = () => {
     if (!window.confirm('Désactiver la synchronisation ? Les données restent sur cet appareil et dans le Gist.')) return;
     sync.disable();
+    setCode('');
     setMsg('Synchronisation désactivée.');
   };
 
@@ -187,16 +233,17 @@ function SyncSection({ sync }) {
     <Section icon={sync.configured ? Cloud : CloudOff} title="Synchronisation PC ↔ Android">
       <p className="text-sm text-slate-400">
         Synchronise automatiquement tes parties entre ton PC et ton téléphone, sans câble.
-        Les deux appareils doivent utiliser le même compte GitHub. Les parties terminées sont
-        fusionnées sans doublons ; la partie en cours la plus récente est conservée.
+        Le premier appareil crée le lien, les autres le rejoignent avec un code. Chaque groupe
+        d’appareils a son propre code. Les parties terminées sont fusionnées sans doublons ;
+        la partie en cours la plus récente est conservée.
       </p>
 
       {!sync.configured ? (
         <>
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
-            <p className="text-sm font-medium text-slate-200">1. Crée un jeton GitHub avec la permission « gist »</p>
+            <p className="text-sm font-medium text-slate-200">Premier appareil : crée le lien</p>
             <p className="text-xs text-slate-400">
-              Le jeton ne donne accès qu’aux Gists de ton compte. Ne le partage avec personne.
+              Crée un jeton GitHub avec la permission « gist ». Il ne donne accès qu’à tes Gists.
             </p>
             <button
               onClick={() => openExternal(tokenUrl)}
@@ -208,10 +255,7 @@ function SyncSection({ sync }) {
             <p className="text-xs text-slate-500">
               GitHub &gt; Settings &gt; Developer settings &gt; Personal access tokens &gt; Tokens (classic) &gt; cocher « gist ».
             </p>
-          </div>
-          <form onSubmit={activate} className="space-y-2">
-            <p className="text-sm font-medium text-slate-200">2. Colle le jeton sur chaque appareil</p>
-            <div className="flex flex-col sm:flex-row gap-2">
+            <form onSubmit={activate} className="flex flex-col sm:flex-row gap-2 pt-1">
               <input
                 type="password"
                 value={token}
@@ -228,11 +272,42 @@ function SyncSection({ sync }) {
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
                 Activer
               </button>
-            </div>
-          </form>
+            </form>
+          </div>
+
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+            <p className="text-sm font-medium text-slate-200">Autre appareil : utilise le code de liaison</p>
+            <p className="text-xs text-slate-400">
+              Sur l’appareil déjà synchronisé : Paramètres &gt; Synchronisation &gt; « Créer le code de liaison ».
+              Colle ensuite ce code ici pour retrouver les mêmes joueurs et parties.
+            </p>
+            <form onSubmit={useCode} className="space-y-2">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={codeInput}
+                  onChange={(e) => setCodeInput(e.target.value)}
+                  placeholder="BA1.…"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:border-amber-500"
+                />
+                <button
+                  type="submit"
+                  disabled={busy || !codeInput.trim()}
+                  className="flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white px-4 py-2 rounded-xl text-sm font-medium transition"
+                >
+                  {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
+                  Utiliser le code
+                </button>
+              </div>
+            </form>
+          </div>
+
           <p className="text-xs text-slate-500 flex items-start gap-2">
             <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-500" />
-            Le jeton reste sur cet appareil. Le Gist est privé (non listé) et contient uniquement tes joueurs et tes parties.
+            Le code de liaison contient l’accès à ton Gist privé : garde-le secret et ne le partage
+            qu’avec tes propres appareils. Le Gist ne contient que tes joueurs et tes parties.
           </p>
         </>
       ) : (
@@ -262,6 +337,62 @@ function SyncSection({ sync }) {
               Désactiver
             </button>
           </div>
+
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <Link2 className="w-4 h-4 text-amber-500" />
+              <p className="text-sm font-medium text-slate-200">Code de liaison</p>
+            </div>
+            {!code ? (
+              <>
+                <p className="text-xs text-slate-400">
+                  Pour ajouter un autre appareil (téléphone, 2e PC), crée un code et colle-le
+                  dans Paramètres &gt; Synchronisation &gt; « Utiliser le code ». Chaque groupe
+                  d’appareils possède son propre code.
+                </p>
+                <button
+                  onClick={makeCode}
+                  disabled={busy}
+                  className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white px-4 py-2 rounded-xl text-sm font-medium transition"
+                >
+                  {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
+                  Créer le code de liaison
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-slate-400">Colle ce code sur ton autre appareil :</p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    id="bowling-link-code"
+                    readOnly
+                    value={code}
+                    onFocus={(e) => e.target.select()}
+                    className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono focus:outline-none focus:border-amber-500"
+                  />
+                  <button
+                    onClick={copyCode}
+                    className="flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-400 text-slate-950 px-4 py-2 rounded-xl text-sm font-bold transition"
+                  >
+                    {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                    {copied ? 'Copié' : 'Copier'}
+                  </button>
+                </div>
+                <p className="text-xs text-amber-300/90 flex items-start gap-2">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  Ce code remplace le jeton : il donne accès à ton Gist. Ne le partage qu’avec tes
+                  propres appareils.
+                </p>
+                <button
+                  onClick={() => { setCode(''); setCopied(false); }}
+                  className="text-xs text-slate-400 hover:text-slate-200"
+                >
+                  Masquer le code
+                </button>
+              </>
+            )}
+          </div>
+
           <p className="text-xs text-slate-500">
             Les photos des feuilles de score ne sont pas synchronisées. En cas de conflit, la partie
             en cours la plus récente est conservée.
