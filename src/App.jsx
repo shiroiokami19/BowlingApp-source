@@ -9,6 +9,8 @@ import ScorePhoto from './ScorePhoto.jsx';
 import { listDrafts, markDraftApplied, readDraft, archiveActiveDraft, restorePendingDraft, removePendingDraft } from './sheetdraft.js';
 import { useSettings } from './settings.js';
 import { useUpdater, openExternal } from './updater.js';
+import { useSync } from './sync.js';
+import { useAutoBackup } from './autobackup.js';
 
 // Pin layout coordinates (standard triangle: 7-8-9-10 back row to 1 front)
 const PIN_POSITIONS = [
@@ -413,10 +415,12 @@ export default function App() {
   const [welcomeBall, setWelcomeBall] = useState('');
   const { settings, update: updateSettings, reset: resetSettings } = useSettings();
   const updater = useUpdater(settings.autoUpdate);
-  const [dismissedKey, setDismissedKey] = useState(null);
-  const updateKey = `${updater.info.state}:${updater.info.build || updater.info.url || ''}`;
   // Partie en cours : pas de popup de mise à jour qui gêne, et l'écran reste allumé
   const inProgress = players.some((p) => p.rolls.length > 0 && !getGameState(p.rolls).complete);
+  const sync = useSync({ players, setPlayers, history, setHistory, inProgress });
+  const autoBackup = useAutoBackup({ players, history, enabled: settings.autoBackup !== false });
+  const [dismissedKey, setDismissedKey] = useState(null);
+  const updateKey = `${updater.info.state}:${updater.info.build || updater.info.url || ''}`;
   const showUpdate = (updater.info.state === 'ready' || updater.info.state === 'needsFull') && dismissedKey !== updateKey && !inProgress && mode !== 'competition';
 
   useEffect(() => {
@@ -1086,6 +1090,8 @@ export default function App() {
             data={{ players, history }}
             hasDemo={history.some((g) => /^g-[123]$/.test(g.id))}
             onClearDemo={clearDemo}
+            sync={sync}
+            autoBackup={autoBackup}
             onRestore={(m) => { setHistory(m.history); setPlayers(m.players); showToast('Sauvegarde restaurée'); }} />
         )}
 

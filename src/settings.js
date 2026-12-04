@@ -33,7 +33,7 @@ export const FONTS = {
   mono: { label: 'Machine', css: 'ui-monospace, "Cascadia Code", Consolas, Menlo, monospace' },
 };
 
-export const DEFAULTS = { theme: 'dark', accent: '#f59e0b', fontSize: 16, font: 'system', autoUpdate: true };
+export const DEFAULTS = { theme: 'dark', accent: '#f59e0b', fontSize: 16, font: 'system', autoUpdate: true, autoBackup: true };
 
 const W = [255, 255, 255];
 const B = [0, 0, 0];
@@ -64,6 +64,7 @@ export function loadSettings() {
     if (typeof s.accent !== 'string' || !/^#[0-9a-f]{6}$/i.test(s.accent)) s.accent = DEFAULTS.accent;
     if (!FONT_SIZES.some((f) => f.v === s.fontSize)) s.fontSize = DEFAULTS.fontSize;
     if (typeof s.autoUpdate !== 'boolean') s.autoUpdate = DEFAULTS.autoUpdate;
+    if (typeof s.autoBackup !== 'boolean') s.autoBackup = DEFAULTS.autoBackup;
     return s;
   } catch {
     return { ...DEFAULTS };

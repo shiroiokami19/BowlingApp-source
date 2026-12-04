@@ -1,8 +1,9 @@
 import React from 'react';
-import { Palette, Type, RefreshCw, RotateCcw, Check, Download, Upload, Save, Trash2, FolderOpen, FolderDown, Share2 } from 'lucide-react';
+import { Palette, Type, RefreshCw, RotateCcw, Check, Download, Upload, Save, Trash2, FolderOpen, FolderDown, Share2, Database, Cloud, CloudOff, KeyRound, ExternalLink, Loader2, ShieldCheck } from 'lucide-react';
 import { THEMES, ACCENTS, FONT_SIZES, FONTS } from './settings.js';
 import { APP_VERSION, APP_BUILD, formatBuild, openExternal } from './updater.js';
 import { exportBackup, parseBackup, mergeBackup, lastBackup } from './backup.js';
+import { listAutoBackups, readAutoBackup } from './autobackup.js';
 
 const PLATFORMS = { desktop: 'PC (Windows)', android: 'Android', web: 'Navigateur' };
 
@@ -50,7 +51,233 @@ function Choice({ active, onClick, children }) {
   );
 }
 
-function BackupSection({ data, onRestore, platform }) {
+const kb = (bytes) => `${Math.max(1, Math.round((Number(bytes) || 0) / 1024))} Ko`;
+
+function AutoBackupBlock({ autoBackup, settings, update, restoreText, platform }) {
+  const [rows, setRows] = React.useState([]);
+  const [msg, setMsg] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const lastAt = autoBackup.last?.at || 0;
+
+  const refresh = React.useCallback(async () => { setRows(await listAutoBackups()); }, []);
+  React.useEffect(() => { refresh(); }, [refresh, lastAt]);
+
+  const doSave = async () => {
+    setBusy(true);
+    const res = await autoBackup.saveNow();
+    setBusy(false);
+    setMsg(res && res.saved ? 'Copie de sauvegarde créée.' : 'Impossible de créer la copie (stockage indisponible).');
+    refresh();
+  };
+
+  const doRestore = async (row) => {
+    const payload = await readAutoBackup(row.id);
+    if (!payload) { setMsg('Cette copie est introuvable.'); return; }
+    restoreText(payload, `sauvegarde auto du ${formatBuild(row.at)}`);
+  };
+
+  const last = autoBackup.last;
+  return (
+    <div className="border-t border-slate-800 pt-4 space-y-3">
+      <div className="flex items-center gap-2">
+        <Database className="w-4 h-4 text-amber-500" />
+        <p className="text-sm font-bold text-white">Sauvegarde automatique</p>
+      </div>
+      <p className="text-sm text-slate-400">
+        Une copie locale de tes joueurs et de tes parties terminées est enregistrée automatiquement après
+        chaque modification. Les copies récentes et une copie par jour (10 jours) sont conservées.
+        Rien n’est écrasé lors d’une restauration : les parties et joueurs manquants sont ajoutés.
+      </p>
+      <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={settings.autoBackup !== false}
+          onChange={(e) => update({ autoBackup: e.target.checked })}
+          className="w-4 h-4"
+        />
+        Enregistrer automatiquement (recommandé)
+      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          onClick={doSave}
+          disabled={busy}
+          className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white px-4 py-2 rounded-xl text-sm font-medium transition"
+        >
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+          Sauvegarder maintenant
+        </button>
+        {platform === 'desktop' && (
+          <span className="text-xs text-slate-500">
+            Une copie .json est aussi déposée dans Téléchargements environ une fois par jour.
+          </span>
+        )}
+      </div>
+      <p className="text-xs text-slate-500">
+        {last
+          ? `Dernière copie automatique : ${formatBuild(last.at)} · ${last.games} partie(s) · ${kb(last.bytes)}.`
+          : "Aucune copie automatique pour l'instant."}
+      </p>
+      {rows.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-medium text-slate-400">Copies disponibles</p>
+          {rows.slice(0, 6).map((r) => (
+            <div key={r.id} className="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-sm text-white truncate">{formatBuild(r.at)}</p>
+                <p className="text-[11px] text-slate-500">{r.games} partie(s) · {kb(r.bytes)}</p>
+              </div>
+              <button
+                onClick={() => doRestore(r)}
+                className="shrink-0 text-xs font-bold text-amber-300 hover:text-amber-200 px-2 py-1"
+              >
+                Restaurer
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {msg && <p className="text-sm text-slate-300">{msg}</p>}
+    </div>
+  );
+}
+
+const syncStateText = (s) => {
+  switch (s.state) {
+    case 'off': return 'Synchronisation désactivée.';
+    case 'idle': return 'Synchronisation prête.';
+    case 'syncing': return 'Synchronisation en cours…';
+    case 'ok': return `Dernière synchronisation : ${formatBuild(s.lastSyncAt)}.`;
+    case 'error': return `Dernière tentative : ${s.message || 'échec'}.`;
+    default: return '';
+  }
+};
+
+function SyncSection({ sync }) {
+  const [token, setToken] = React.useState('');
+  const [msg, setMsg] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+
+  const activate = async (e) => {
+    e.preventDefault();
+    if (!token.trim()) return;
+    setBusy(true);
+    setMsg('Connexion à GitHub…');
+    const ok = await sync.enable(token);
+    setBusy(false);
+    setMsg(ok ? 'Synchronisation activée.' : 'Activation impossible. Vérifie le jeton et la connexion Internet.');
+    if (ok) setToken('');
+  };
+
+  const doSync = async () => {
+    setBusy(true);
+    const ok = await sync.syncNow(true);
+    setBusy(false);
+    setMsg(ok ? 'Synchronisation terminée.' : 'Synchronisation impossible : vérifie la connexion au réseau.');
+  };
+
+  const disable = () => {
+    if (!window.confirm('Désactiver la synchronisation ? Les données restent sur cet appareil et dans le Gist.')) return;
+    sync.disable();
+    setMsg('Synchronisation désactivée.');
+  };
+
+  const tokenUrl = 'https://github.com/settings/tokens/new?scopes=gist&description=Bowling%20Analytics%20-%20synchronisation';
+
+  return (
+    <Section icon={sync.configured ? Cloud : CloudOff} title="Synchronisation PC ↔ Android">
+      <p className="text-sm text-slate-400">
+        Synchronise automatiquement tes parties entre ton PC et ton téléphone, sans câble.
+        Les deux appareils doivent utiliser le même compte GitHub. Les parties terminées sont
+        fusionnées sans doublons ; la partie en cours la plus récente est conservée.
+      </p>
+
+      {!sync.configured ? (
+        <>
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+            <p className="text-sm font-medium text-slate-200">1. Crée un jeton GitHub avec la permission « gist »</p>
+            <p className="text-xs text-slate-400">
+              Le jeton ne donne accès qu’aux Gists de ton compte. Ne le partage avec personne.
+            </p>
+            <button
+              onClick={() => openExternal(tokenUrl)}
+              className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-xl text-sm font-medium transition"
+            >
+              <ExternalLink className="w-4 h-4" />
+              Créer mon jeton GitHub
+            </button>
+            <p className="text-xs text-slate-500">
+              GitHub &gt; Settings &gt; Developer settings &gt; Personal access tokens &gt; Tokens (classic) &gt; cocher « gist ».
+            </p>
+          </div>
+          <form onSubmit={activate} className="space-y-2">
+            <p className="text-sm font-medium text-slate-200">2. Colle le jeton sur chaque appareil</p>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="password"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder="ghp_… (permission gist uniquement)"
+                autoComplete="off"
+                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-amber-500"
+              />
+              <button
+                type="submit"
+                disabled={busy || !token.trim()}
+                className="flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 px-4 py-2 rounded-xl text-sm font-bold transition"
+              >
+                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+                Activer
+              </button>
+            </div>
+          </form>
+          <p className="text-xs text-slate-500 flex items-start gap-2">
+            <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-500" />
+            Le jeton reste sur cet appareil. Le Gist est privé (non listé) et contient uniquement tes joueurs et tes parties.
+          </p>
+        </>
+      ) : (
+        <>
+          <div className="flex items-start gap-2 bg-emerald-500/10 border border-emerald-500/40 rounded-xl p-3">
+            <Check className="w-4 h-4 shrink-0 text-emerald-400 mt-0.5" />
+            <p className="text-sm text-emerald-200">
+              Synchronisation active. {syncStateText(sync.status)}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={doSync}
+              disabled={busy || sync.status.state === 'syncing'}
+              className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white px-4 py-2 rounded-xl text-sm font-medium transition"
+            >
+              {busy || sync.status.state === 'syncing'
+                ? <Loader2 className="w-4 h-4 animate-spin" />
+                : <RefreshCw className="w-4 h-4" />}
+              Synchroniser maintenant
+            </button>
+            <button
+              onClick={disable}
+              className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-xl text-sm font-medium transition"
+            >
+              <CloudOff className="w-4 h-4" />
+              Désactiver
+            </button>
+          </div>
+          <p className="text-xs text-slate-500">
+            Les photos des feuilles de score ne sont pas synchronisées. En cas de conflit, la partie
+            en cours la plus récente est conservée.
+          </p>
+        </>
+      )}
+
+      {sync.status.state === 'error' && (
+        <p className="text-sm text-rose-300">{syncStateText(sync.status)}</p>
+      )}
+      {msg && <p className="text-sm text-slate-300">{msg}</p>}
+    </Section>
+  );
+}
+
+function BackupSection({ data, onRestore, platform, settings, update, autoBackup }) {
   const [msg, setMsg] = React.useState('');
   const [last, setLast] = React.useState(lastBackup());
   const [drag, setDrag] = React.useState(false);
@@ -190,11 +417,18 @@ function BackupSection({ data, onRestore, platform }) {
         {isDesktop && folder ? ` Dossier mémorisé : ${folder}.` : ''}
       </p>
       {msg && <p className="text-sm text-slate-300">{msg}</p>}
+      <AutoBackupBlock
+        autoBackup={autoBackup}
+        settings={settings}
+        update={update}
+        restoreText={restoreText}
+        platform={platform}
+      />
     </Section>
   );
 }
 
-export default function SettingsPanel({ settings, update, reset, updater, data, onRestore, hasDemo, onClearDemo }) {
+export default function SettingsPanel({ settings, update, reset, updater, data, onRestore, hasDemo, onClearDemo, sync, autoBackup }) {
   const { info, check, apply, platform } = updater;
   const busy = info.state === 'checking' || info.state === 'downloading';
 
@@ -280,7 +514,16 @@ export default function SettingsPanel({ settings, update, reset, updater, data, 
         </button>
       </Section>
 
-      <BackupSection data={data} onRestore={onRestore} platform={platform} />
+      <BackupSection
+        data={data}
+        onRestore={onRestore}
+        platform={platform}
+        settings={settings}
+        update={update}
+        autoBackup={autoBackup}
+      />
+
+      <SyncSection sync={sync} />
 
       {hasDemo && (
         <Section icon={Trash2} title="Données d'exemple">
