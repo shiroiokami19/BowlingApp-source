@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Trophy, Plus, Trash2, RotateCcw, Users, BarChart3,
   History, Target, Award, TrendingUp, CircleDot, ChevronRight, Save, Disc, Settings as SettingsIcon, Download, Dumbbell,
-  Camera as CameraIcon
+  Camera as CameraIcon, Cloud, CloudOff, Loader2
 } from 'lucide-react';
 import SettingsPanel from './Settings.jsx';
 import ScorePhoto from './ScorePhoto.jsx';
@@ -386,8 +386,61 @@ const formatDraftDate = (ts) => {
   }
 };
 
+const timeAgo = (ts) => {
+  if (!ts) return '';
+  const diff = Math.max(0, Date.now() - Number(ts));
+  const min = Math.round(diff / 60000);
+  if (min < 1) return "à l'instant";
+  if (min < 60) return `il y a ${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `il y a ${h} h`;
+  return `il y a ${Math.round(h / 24)} j`;
+};
+
+// Petit état de synchronisation toujours visible dans l'en-tête.
+function SyncStatusButton({ sync, onClick }) {
+  const state = sync.configured ? sync.status.state : 'off';
+  const syncing = state === 'syncing';
+  const ok = state === 'ok';
+  const error = state === 'error';
+  const label = !sync.configured
+    ? 'Synchronisation désactivée — cliquer pour configurer'
+    : syncing
+      ? 'Synchronisation en cours…'
+      : error
+        ? `Synchronisation impossible : ${sync.status.message || 'erreur'}`
+        : ok
+          ? `Synchronisé ${timeAgo(sync.status.lastSyncAt)}`
+          : 'Synchronisation prête';
+  const Icon = state === 'off' ? CloudOff : syncing ? Loader2 : Cloud;
+  const color = error
+    ? 'text-rose-400 border-rose-500/40 bg-rose-500/10'
+    : ok
+      ? 'text-emerald-400 border-emerald-500/40 bg-emerald-500/10'
+      : syncing
+        ? 'text-amber-400 border-amber-500/40 bg-amber-500/10'
+        : 'text-slate-500 border-slate-800 bg-slate-950 hover:text-slate-300';
+  return (
+    <button
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      className={`relative shrink-0 h-10 w-10 rounded-xl border flex items-center justify-center transition-all duration-200 active:scale-95 ${color}`}
+    >
+      <Icon className={`w-5 h-5 ${syncing ? 'animate-spin' : ''}`} />
+      {sync.configured && !syncing && (
+        <span className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-slate-900 ${error ? 'bg-rose-500' : ok ? 'bg-emerald-500' : 'bg-slate-500'}`} />
+      )}
+      {syncing && (
+        <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-slate-900 animate-pulse" />
+      )}
+    </button>
+  );
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('play'); // 'play' | 'stats' | 'history'
+  const [focusSync, setFocusSync] = useState(0);
   const [players, setPlayers] = useState(loadPlayers);
   const [currentPlayerIdx, setCurrentPlayerIdx] = useState(0);
   const [newPlayerName, setNewPlayerName] = useState('');
@@ -473,6 +526,11 @@ export default function App() {
     clearTimeout(toastTimer.current);
     setToast({ msg, undo });
     toastTimer.current = setTimeout(() => setToast(null), undo ? 7000 : 3000);
+  };
+  // Ouvre les Paramètres directement sur la section de synchronisation.
+  const openSyncSettings = () => {
+    setActiveTab('settings');
+    setFocusSync((n) => n + 1);
   };
   const restore = (snap) => {
     setPlayers(snap.players);
@@ -925,6 +983,14 @@ export default function App() {
     [history, historyMode]
   );
 
+  // Les frames de l'historique ne sont recalculées que si les parties changent
+  // (évite de ralentir l'affichage quand un message ou un menu s'ouvre).
+  const shownHistoryFrames = useMemo(() => {
+    const map = new Map();
+    shownHistory.forEach((g) => map.set(g.id, calculateFrames(g.rolls)));
+    return map;
+  }, [shownHistory]);
+
   const uniquePlayers = useMemo(() => {
     const names = new Set(history.map((h) => h.player));
     players.forEach((p) => names.add(p.name));
@@ -942,7 +1008,7 @@ export default function App() {
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans pb-12">
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-max max-w-[92vw] bg-emerald-600 text-white pl-5 pr-3 py-3 rounded-xl shadow-2xl flex items-center gap-3 font-medium">
+        <div key={toast.msg} className="toast-in fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-max max-w-[92vw] bg-emerald-600 text-white pl-5 pr-3 py-3 rounded-xl shadow-2xl flex items-center gap-3 font-medium">
           <Award className="w-5 h-5 shrink-0" />
           <span className="text-sm">{toast.msg}</span>
           {toast.undo && (
@@ -957,62 +1023,69 @@ export default function App() {
       )}
 
       {/* Top Navigation */}
-      <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="bg-gradient-to-br from-amber-500 to-orange-600 p-2.5 rounded-xl shadow-lg shadow-orange-500/20">
+      <header className="bg-slate-900/85 backdrop-blur-md border-b border-slate-800 sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
+          <div className="order-1 flex min-w-0 flex-1 items-center gap-3 sm:flex-none">
+            <div className="shrink-0 bg-gradient-to-br from-amber-500 to-orange-600 p-2.5 rounded-xl shadow-lg shadow-orange-500/20">
               <Disc className="w-6 h-6 text-white" />
             </div>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-white">Bowling Score & Analytics</h1>
-              <p className="text-xs text-slate-400">Suivi officiel 10 frames & statistiques continues</p>
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-bold tracking-tight text-white sm:text-lg">Bowling Score & Analytics</h1>
+              <p className="hidden sm:block text-xs text-slate-400">Suivi officiel 10 frames & statistiques continues</p>
             </div>
           </div>
 
-          <nav className="flex max-w-full overflow-x-auto bg-slate-950 p-1 rounded-xl border border-slate-800">
+          <div className="order-2 ml-auto shrink-0 sm:order-3 sm:ml-0">
+            <SyncStatusButton sync={sync} onClick={openSyncSettings} />
+          </div>
+
+          <nav className="order-3 flex w-full max-w-full gap-1 overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-1 sm:order-2 sm:ml-auto sm:w-auto">
             <button
               onClick={() => setActiveTab('play')}
-              className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-medium transition-all duration-200 sm:flex-none sm:gap-2 sm:px-4 sm:text-sm ${
                 activeTab === 'play'
                   ? 'bg-amber-500 text-slate-950 shadow'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <Target className="w-4 h-4" />
-              Piste & Score
+              <Target className="w-4 h-4 shrink-0" />
+              <span className="sm:hidden">Piste</span>
+              <span className="hidden sm:inline">Piste & Score</span>
             </button>
             <button
               onClick={() => setActiveTab('stats')}
-              className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-medium transition-all duration-200 sm:flex-none sm:gap-2 sm:px-4 sm:text-sm ${
                 activeTab === 'stats'
                   ? 'bg-amber-500 text-slate-950 shadow'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <BarChart3 className="w-4 h-4" />
-              Statistiques
+              <BarChart3 className="w-4 h-4 shrink-0" />
+              <span className="sm:hidden">Stats</span>
+              <span className="hidden sm:inline">Statistiques</span>
             </button>
             <button
               onClick={() => { setActiveTab('history'); setHistoryView('games'); }}
-              className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-medium transition-all duration-200 sm:flex-none sm:gap-2 sm:px-4 sm:text-sm ${
                 activeTab === 'history'
                   ? 'bg-amber-500 text-slate-950 shadow'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <History className="w-4 h-4" />
-              Historique ({history.length})
+              <History className="w-4 h-4 shrink-0" />
+              <span className="sm:hidden">Histo ({history.length})</span>
+              <span className="hidden sm:inline">Historique ({history.length})</span>
             </button>
             <button
               onClick={() => setActiveTab('settings')}
               aria-label="Paramètres"
-              className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-medium transition-all duration-200 sm:flex-none sm:gap-2 sm:px-4 sm:text-sm ${
                 activeTab === 'settings'
                   ? 'bg-amber-500 text-slate-950 shadow'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <SettingsIcon className="w-4 h-4" />
+              <SettingsIcon className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">Paramètres</span>
             </button>
           </nav>
@@ -1021,7 +1094,7 @@ export default function App() {
 
       {welcome && (
         <div className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4">
-          <form onSubmit={finishWelcome} className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-2xl">
+          <form onSubmit={finishWelcome} className="pop-in w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-2xl">
             <h2 className="text-xl font-bold text-white">Bienvenue !</h2>
             <ul className="text-sm text-slate-300 space-y-1.5 list-disc pl-5">
               <li>À chaque lancer, touche les quilles qui restent debout, ou saisis le chiffre correspondant.</li>
@@ -1053,7 +1126,7 @@ export default function App() {
       )}
 
       {showUpdate && (
-        <div className="fixed z-50 bottom-4 left-4 right-4 sm:left-auto sm:right-4 sm:w-96 bg-slate-900 border border-amber-500 rounded-2xl shadow-2xl p-4">
+        <div className="pop-in fixed z-50 bottom-4 left-4 right-4 sm:left-auto sm:right-4 sm:w-96 bg-slate-900 border border-amber-500 rounded-2xl shadow-2xl p-4">
           <div className="flex items-start gap-3">
             <div className="bg-amber-500 text-slate-950 rounded-xl p-2 shrink-0">
               <Download className="w-5 h-5" />
@@ -1085,6 +1158,7 @@ export default function App() {
       )}
 
       <main className="max-w-7xl mx-auto px-4 pt-6">
+        <div key={activeTab} className="tab-panel">
         {activeTab === 'settings' && (
           <SettingsPanel settings={settings} update={updateSettings} reset={resetSettings} updater={updater}
             data={{ players, history }}
@@ -1092,6 +1166,7 @@ export default function App() {
             onClearDemo={clearDemo}
             sync={sync}
             autoBackup={autoBackup}
+            focusSync={focusSync}
             onRestore={(m) => { setHistory(m.history); setPlayers(m.players); showToast('Sauvegarde restaurée'); }} />
         )}
 
@@ -1654,7 +1729,7 @@ export default function App() {
                           <span className="font-bold">{stats.strikePct}%</span>
                         </div>
                         <div className="w-full bg-slate-950 rounded-full h-3 overflow-hidden">
-                          <div className="bg-amber-500 h-full rounded-full" style={{ width: `${stats.strikePct}%` }} />
+                          <div className="bg-amber-500 h-full rounded-full transition-all duration-500" style={{ width: `${stats.strikePct}%` }} />
                         </div>
                       </div>
 
@@ -1664,7 +1739,7 @@ export default function App() {
                           <span className="font-bold">{stats.sparePct}%</span>
                         </div>
                         <div className="w-full bg-slate-950 rounded-full h-3 overflow-hidden">
-                          <div className="bg-emerald-500 h-full rounded-full" style={{ width: `${stats.sparePct}%` }} />
+                          <div className="bg-emerald-500 h-full rounded-full transition-all duration-500" style={{ width: `${stats.sparePct}%` }} />
                         </div>
                       </div>
 
@@ -1674,7 +1749,7 @@ export default function App() {
                           <span className="font-bold">{stats.openPct}%</span>
                         </div>
                         <div className="w-full bg-slate-950 rounded-full h-3 overflow-hidden">
-                          <div className="bg-rose-500 h-full rounded-full" style={{ width: `${stats.openPct}%` }} />
+                          <div className="bg-rose-500 h-full rounded-full transition-all duration-500" style={{ width: `${stats.openPct}%` }} />
                         </div>
                       </div>
 
@@ -1686,7 +1761,7 @@ export default function App() {
                           <span className="font-bold">{stats.splitConvPct}%</span>
                         </div>
                         <div className="w-full bg-slate-950 rounded-full h-3 overflow-hidden">
-                          <div className="bg-purple-500 h-full rounded-full" style={{ width: `${stats.splitConvPct}%` }} />
+                          <div className="bg-purple-500 h-full rounded-full transition-all duration-500" style={{ width: `${stats.splitConvPct}%` }} />
                         </div>
                       </div>
                     </div>
@@ -1900,7 +1975,7 @@ export default function App() {
                   <p className="text-sm text-slate-400">Aucune partie pour ce filtre.</p>
                 )}
                 {shownHistory.map((g) => {
-                  const gFrames = calculateFrames(g.rolls);
+                  const gFrames = shownHistoryFrames.get(g.id) || [];
                   return (
                     <div key={g.id} className="bg-slate-950 border border-slate-800 rounded-xl p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -1947,6 +2022,7 @@ export default function App() {
             )}
           </div>
         )}
+        </div>
       </main>
 
       <ScorePhoto

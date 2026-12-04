@@ -559,9 +559,19 @@ function BackupSection({ data, onRestore, platform, settings, update, autoBackup
   );
 }
 
-export default function SettingsPanel({ settings, update, reset, updater, data, onRestore, hasDemo, onClearDemo, sync, autoBackup }) {
+export default function SettingsPanel({ settings, update, reset, updater, data, onRestore, hasDemo, onClearDemo, sync, autoBackup, focusSync }) {
   const { info, check, apply, platform } = updater;
   const busy = info.state === 'checking' || info.state === 'downloading';
+  const syncRef = React.useRef(null);
+
+  // Arrivée depuis l'indicateur de l'en-tête : on amène la synchronisation à l'écran.
+  React.useEffect(() => {
+    if (!focusSync) return undefined;
+    const t = setTimeout(() => {
+      syncRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 90);
+    return () => clearTimeout(t);
+  }, [focusSync]);
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -654,7 +664,9 @@ export default function SettingsPanel({ settings, update, reset, updater, data, 
         autoBackup={autoBackup}
       />
 
-      <SyncSection sync={sync} />
+      <div ref={syncRef} className="scroll-mt-24">
+        <SyncSection sync={sync} />
+      </div>
 
       {hasDemo && (
         <Section icon={Trash2} title="Données d'exemple">

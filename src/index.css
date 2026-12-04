@@ -51,3 +51,48 @@ html .text-slate-950 { color: rgb(2 6 23); }
 [data-theme="light"] .hover\:bg-rose-950:hover,
 [data-theme="light"] .hover\:bg-rose-900:hover { background-color: rgb(254 205 211); }
 [data-theme="light"] .border-rose-800\/60 { border-color: rgb(253 164 175); }
+
+/* ---------- Fluidité et micro-interactions ---------- */
+html { scroll-behavior: smooth; }
+body { -webkit-tap-highlight-color: transparent; text-rendering: optimizeLegibility; }
+button, a, input, select { touch-action: manipulation; }
+
+@keyframes tabIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes toastIn {
+  from { opacity: 0; transform: translate(-50%, 10px) scale(.97); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+@keyframes popIn {
+  from { opacity: 0; transform: scale(.97) translateY(6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.tab-panel { animation: tabIn .18s cubic-bezier(.2, .8, .2, 1); }
+.toast-in { animation: toastIn .2s ease-out; }
+.pop-in { animation: popIn .2s ease-out; }
+
+@media (prefers-reduced-motion: no-preference) {
+  button:not(:disabled) {
+    transition-property: color, background-color, border-color, opacity, transform, box-shadow;
+    transition-duration: 160ms;
+    transition-timing-function: ease;
+  }
+  button:not(:disabled):active { transform: scale(.97); }
+  .card-hover { transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease; }
+  .card-hover:hover { transform: translateY(-1px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .tab-panel, .toast-in, .pop-in { animation: none; }
+  * { transition-duration: .01ms !important; }
+}
+
+/* Barre de défilement discrète */
+* { scrollbar-width: thin; scrollbar-color: rgb(var(--slate-700)) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgb(var(--slate-700)); border-radius: 999px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
